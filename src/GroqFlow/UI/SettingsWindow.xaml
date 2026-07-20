@@ -25,13 +25,24 @@
                               SelectionChanged="OnHotkeyChanged"/>
                 </DockPanel>
                 <TextBlock x:Name="HotkeyHint" Foreground="Gray" FontSize="12" Margin="0,0,0,8" TextWrapping="Wrap"
-                           Text="Hold the hotkey and speak; release to insert. Tap it briefly for hands-free (tap again to finish). Hold Shift with it to speak an editing instruction for selected text. GroqFlow reserves the hotkey while it runs."/>
+                           Text="Hold the hotkey and speak; release to insert. Tap it briefly for hands-free (tap again to finish). Hold Shift with it to speak an editing instruction for selected text. Hold Alt with it to rework your last dictation. GroqFlow reserves the hotkey while it runs."/>
+                <DockPanel Margin="0,0,0,8">
+                    <TextBlock Text="Microphone:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <ComboBox x:Name="MicBox" MinWidth="220" HorizontalAlignment="Left"
+                              SelectionChanged="OnMicChanged"/>
+                </DockPanel>
                 <CheckBox x:Name="SmartFormattingBox" Content="Smart formatting (LLM cleanup)"
                           Margin="0,0,0,6" Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
                 <CheckBox x:Name="ContextAwarenessBox" Margin="0,0,0,6"
                           Content="Context awareness (match the destination app's style)"
                           Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
-                <CheckBox x:Name="TypeInsteadBox" Content="Type text instead of pasting"
+                <CheckBox x:Name="TypeInsteadBox" Content="Type text instead of pasting" Margin="0,0,0,6"
+                          Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
+                <CheckBox x:Name="WhisperBoostBox" Content="Whisper mode (boost quiet speech)" Margin="0,0,0,6"
+                          Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
+                <CheckBox x:Name="SoundsBox" Content="Sound cues (start / stop / error)" Margin="0,0,0,6"
+                          Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
+                <CheckBox x:Name="LaunchAtLoginBox" Content="Launch GroqFlow when Windows starts"
                           Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
             </StackPanel>
         </TabItem>

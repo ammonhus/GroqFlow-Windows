@@ -117,6 +117,7 @@ public partial class HistoryWindow : Window
         {
             "handsFree" => "hands-free",
             "command" => "command",
+            "refine" => "refine",
             _ => "push-to-talk",
         };
         public string Status => Record.Status;

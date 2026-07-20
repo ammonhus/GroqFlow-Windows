@@ -14,6 +14,7 @@ public partial class SettingsWindow : Window
     private readonly VocabStore _vocab;
     private readonly ObservableCollection<DictionaryRow> _dictRows;
     private readonly ObservableCollection<SnippetRow> _snippetRows;
+    private IReadOnlyList<(string Id, string Name)> _micDevices = Array.Empty<(string, string)>();
     private bool _loading = true;
 
     public SettingsWindow(SettingsStore settings, VocabStore vocab)
@@ -25,8 +26,16 @@ public partial class SettingsWindow : Window
         SmartFormattingBox.IsChecked = settings.Current.SmartFormatting;
         ContextAwarenessBox.IsChecked = settings.Current.ContextAwareness;
         TypeInsteadBox.IsChecked = settings.Current.TypeInsteadOfPaste;
+        WhisperBoostBox.IsChecked = settings.Current.WhisperBoost;
+        SoundsBox.IsChecked = settings.Current.SoundsEnabled;
+        LaunchAtLoginBox.IsChecked = settings.Current.LaunchAtLogin;
         HotkeyBox.ItemsSource = HotkeyOption.All.Select(o => o.Display);
         HotkeyBox.SelectedIndex = Array.IndexOf(HotkeyOption.All, settings.ResolvedHotkey());
+
+        _micDevices = Audio.AudioRecorder.InputDevices();
+        MicBox.ItemsSource = new[] { "System default" }.Concat(_micDevices.Select(d => d.Name));
+        var micIndex = _micDevices.ToList().FindIndex(d => d.Id == settings.Current.MicDeviceId);
+        MicBox.SelectedIndex = micIndex >= 0 ? micIndex + 1 : 0;
 
         _dictRows = new ObservableCollection<DictionaryRow>(
             vocab.Entries.Select(e => new DictionaryRow
@@ -112,6 +121,17 @@ public partial class SettingsWindow : Window
         _settings.Current.SmartFormatting = SmartFormattingBox.IsChecked == true;
         _settings.Current.ContextAwareness = ContextAwarenessBox.IsChecked == true;
         _settings.Current.TypeInsteadOfPaste = TypeInsteadBox.IsChecked == true;
+        _settings.Current.WhisperBoost = WhisperBoostBox.IsChecked == true;
+        _settings.Current.SoundsEnabled = SoundsBox.IsChecked == true;
+        _settings.Current.LaunchAtLogin = LaunchAtLoginBox.IsChecked == true;
+        _settings.Save();
+    }
+
+    private void OnMicChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || MicBox.SelectedIndex < 0) return;
+        _settings.Current.MicDeviceId =
+            MicBox.SelectedIndex == 0 ? null : _micDevices[MicBox.SelectedIndex - 1].Id;
         _settings.Save();
     }
 

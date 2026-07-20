@@ -7,6 +7,8 @@ public enum DictationMode
     PushToTalk,
     HandsFree,
     Command,
+    // Rework the previous dictation with a spoken instruction, no re-dictating.
+    Refine,
 }
 
 public enum DictationState

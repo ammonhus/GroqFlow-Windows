@@ -94,28 +94,62 @@ public sealed class DictationController : IDisposable
         _capturedContext = ContextService.Snapshot(_settings.Current.ContextAwareness);
 
         var command = IsShiftDown();
+        var refine = !command && IsAltDown();
         _commandSelection = null;
         if (command)
         {
             // Grab the selection before recording; the target app is still focused.
             _commandSelection = TextInserter.CopySelection();
         }
+        else if (refine)
+        {
+            // Refine-last reworks the previous dictation without re-speaking it.
+            _commandSelection = LastFormatted();
+            if (_commandSelection == null)
+            {
+                _overlay.Flash("Nothing to refine yet — dictate something first");
+                SoundCues.PlayError(_settings.Current.SoundsEnabled);
+                return;
+            }
+        }
 
         try
         {
+            _recorder.SetPreferredDevice(_settings.Current.MicDeviceId);
+            _recorder.InputGain = _settings.Current.WhisperBoost ? 3f : 1f;
             _recorder.Start();
         }
         catch
         {
             _overlay.Flash("Microphone unavailable");
+            SoundCues.PlayError(_settings.Current.SoundsEnabled);
             return;
         }
 
-        _mode = command ? DictationMode.Command : DictationMode.PushToTalk;
+        _mode = command ? DictationMode.Command
+              : refine ? DictationMode.Refine
+              : DictationMode.PushToTalk;
         SetState(DictationState.Recording);
-        _overlay.ShowRecording(command
-            ? "Recording instruction… release to apply to selection"
-            : "Recording… release to finish");
+        SoundCues.PlayStart(_settings.Current.SoundsEnabled);
+        _overlay.ShowRecording(_mode switch
+        {
+            DictationMode.Command => "Recording instruction… release to apply to selection",
+            DictationMode.Refine => "Recording refinement… release to rework last dictation",
+            _ => "Recording… release to finish",
+        });
+    }
+
+    private string? LastFormatted()
+    {
+        try
+        {
+            return _history.All()
+                .FirstOrDefault(r => r.Status == "ok" && r.Formatted.Length > 0)?.Formatted;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public void OnHotkeyUp()
@@ -220,7 +254,7 @@ public sealed class DictationController : IDisposable
         // guardrail rejections and formatter errors fall back to the raw transcript.
         var service = new FormattingService(api);
         string formatted;
-        if (mode == DictationMode.Command)
+        if (mode is DictationMode.Command or DictationMode.Refine)
         {
             var result = await service.CommandAsync(selection, transcript);
             if (gen != _pipelineGeneration) return;
@@ -248,6 +282,7 @@ public sealed class DictationController : IDisposable
         SetState(DictationState.Inserting);
         TextInserter.Paste(formatted, _settings.Current.TypeInsteadOfPaste);
         RecordHistory(transcript, formatted, mode, context, durationMs, "ok");
+        SoundCues.PlayStop(_settings.Current.SoundsEnabled);
         FinishToIdle();
     }
 
@@ -318,6 +353,7 @@ public sealed class DictationController : IDisposable
     {
         if (gen != _pipelineGeneration) return;
         _overlay.Flash(message);
+        SoundCues.PlayError(_settings.Current.SoundsEnabled);
         FinishToIdle();
     }
 
@@ -326,6 +362,7 @@ public sealed class DictationController : IDisposable
     {
         if (gen != _pipelineGeneration) return;
         _overlay.Flash(message);
+        SoundCues.PlayError(_settings.Current.SoundsEnabled);
         var id = RecordHistory(raw, "", mode, context, durationMs, "failed");
         if (id.HasValue)
         {
@@ -361,6 +398,7 @@ public sealed class DictationController : IDisposable
     {
         DictationMode.HandsFree => "handsFree",
         DictationMode.Command => "command",
+        DictationMode.Refine => "refine",
         _ => "pushToTalk",
     };
 
@@ -382,6 +420,8 @@ public sealed class DictationController : IDisposable
     }
 
     private static bool IsShiftDown() => (GetAsyncKeyState(0x10) & 0x8000) != 0; // VK_SHIFT
+
+    private static bool IsAltDown() => (GetAsyncKeyState(0x12) & 0x8000) != 0;   // VK_MENU
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);

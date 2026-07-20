@@ -16,8 +16,31 @@ public sealed class AudioRecorder : IDisposable
     private LinearResampler? _resampler;
     private ManualResetEventSlim? _stopped;
     private float _smoothedRms;
+    private string? _preferredDeviceId;
 
     public bool IsRecording { get; private set; }
+
+    // Applied to incoming samples before resampling; >1 is the whisper-mode
+    // boost for quiet speech (clipped at full scale).
+    public float InputGain { get; set; } = 1f;
+
+    public void SetPreferredDevice(string? deviceId) => _preferredDeviceId = deviceId;
+
+    // Active capture devices as (id, friendly name) for the settings picker.
+    public static IReadOnlyList<(string Id, string Name)> InputDevices()
+    {
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            return enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active)
+                .Select(d => (d.ID, d.FriendlyName))
+                .ToList();
+        }
+        catch
+        {
+            return Array.Empty<(string, string)>();
+        }
+    }
 
     // 0..1 perceptual level for a meter/waveform.
     public float Level
@@ -40,7 +63,7 @@ public sealed class AudioRecorder : IDisposable
             _smoothedRms = 0;
         }
 
-        var capture = new WasapiCapture(); // default input device, shared mode
+        var capture = CreateCapture(); // preferred device when set, else system default
         var format = capture.WaveFormat;
         if (format.SampleRate <= 0 || format.Channels <= 0)
         {
@@ -115,6 +138,13 @@ public sealed class AudioRecorder : IDisposable
         var mono = ToMonoFloat(e.Buffer, e.BytesRecorded, capture.WaveFormat);
         if (mono.Length == 0) return;
 
+        var gain = InputGain;
+        if (gain != 1f)
+        {
+            for (var i = 0; i < mono.Length; i++)
+                mono[i] = Math.Clamp(mono[i] * gain, -1f, 1f);
+        }
+
         double sumSquares = 0;
         foreach (var v in mono) sumSquares += v * v;
         var rms = (float)Math.Sqrt(sumSquares / mono.Length);
@@ -165,6 +195,25 @@ public sealed class AudioRecorder : IDisposable
         }
 
         return Array.Empty<float>();
+    }
+
+    private WasapiCapture CreateCapture()
+    {
+        if (!string.IsNullOrEmpty(_preferredDeviceId))
+        {
+            try
+            {
+                using var enumerator = new MMDeviceEnumerator();
+                var device = enumerator.GetDevice(_preferredDeviceId);
+                if (device is { State: DeviceState.Active })
+                    return new WasapiCapture(device);
+            }
+            catch
+            {
+                // unplugged or stale id — fall through to the default device
+            }
+        }
+        return new WasapiCapture();
     }
 
     public void Dispose() => Teardown();

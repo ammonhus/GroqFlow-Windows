@@ -38,6 +38,7 @@ public sealed class Settings
     public bool SmartFormatting { get; set; } = true;
     public bool ContextAwareness { get; set; } = true;
     public bool TypeInsteadOfPaste { get; set; }
+    public bool WhisperBoost { get; set; }
     public Dictionary<string, string> StylePresets { get; set; } = new()
     {
         ["personalMessaging"] = "casual",
