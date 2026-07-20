@@ -43,15 +43,11 @@ public partial class App : Application
 
         _tray = BuildTrayIcon();
 
-        _hook = new KeyboardHook(_settings.ResolvedHotkey().Vk);
+        _hook = new KeyboardHook();
         _hook.HotkeyDown += () => _controller.OnHotkeyDown();
         _hook.HotkeyUp += () => _controller.OnHotkeyUp();
-        _settings.Changed += () =>
-        {
-            _hook.SetKey(_settings.ResolvedHotkey().Vk);
-            if (_tray != null)
-                _tray.Text = $"GroqFlow — hold {_settings.ResolvedHotkey().Display} to dictate";
-        };
+        ApplyHotkeyBinding();
+        _settings.Changed += ApplyHotkeyBinding;
         try
         {
             _hook.Install();
@@ -65,6 +61,16 @@ public partial class App : Application
         // First run: no key yet means nothing can work — open Settings directly.
         if (string.IsNullOrEmpty(CredentialStore.ReadApiKey()))
             ShowSettings();
+    }
+
+    private void ApplyHotkeyBinding()
+    {
+        if (_hook == null || _settings == null) return;
+        var option = _settings.ResolvedHotkey();
+        if (option.IsChord) _hook.SetCtrlWinChord();
+        else _hook.SetKey(option.Vk);
+        if (_tray != null)
+            _tray.Text = $"GroqFlow — hold {option.Display} to dictate";
     }
 
     private NotifyIcon BuildTrayIcon()

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using GroqFlow.Core.Input;
 
 namespace GroqFlow.App.Input;
 
@@ -22,6 +23,8 @@ public sealed class KeyboardHook : IDisposable
     public event Action? HotkeyUp;
 
     private uint _vkCode;
+    private bool _chordMode;
+    private readonly CtrlWinChordTracker _chord = new();
     private readonly LowLevelKeyboardProc _proc; // kept alive for the unmanaged callback
     private IntPtr _hookId = IntPtr.Zero;
     private bool _held;
@@ -32,17 +35,30 @@ public sealed class KeyboardHook : IDisposable
         _proc = HookCallback;
     }
 
-    // Rebinds the push-to-talk key. If the old key is mid-hold, release it first
-    // so the recording session isn't orphaned.
+    // Rebinds push-to-talk to a single key. If a hold is in flight, release it
+    // first so the recording session isn't orphaned.
     public void SetKey(uint vkCode)
     {
-        if (_vkCode == vkCode) return;
+        EndActiveHold();
+        _chordMode = false;
+        _vkCode = vkCode;
+    }
+
+    // Rebinds push-to-talk to the Ctrl+Win chord.
+    public void SetCtrlWinChord()
+    {
+        EndActiveHold();
+        _chordMode = true;
+        _chord.Reset();
+    }
+
+    private void EndActiveHold()
+    {
         if (_held)
         {
             _held = false;
             HotkeyUp?.Invoke();
         }
-        _vkCode = vkCode;
     }
 
     public void Install()
@@ -60,7 +76,32 @@ public sealed class KeyboardHook : IDisposable
         {
             var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
             // Ignore our own SendInput events (paste keystrokes carry LLKHF_INJECTED).
-            if (info.vkCode == _vkCode && (info.flags & LLKHF_INJECTED) == 0)
+            var injected = (info.flags & LLKHF_INJECTED) != 0;
+
+            if (_chordMode && !injected)
+            {
+                var msg = wParam.ToInt64();
+                var isDown = msg is WM_KEYDOWN or WM_SYSKEYDOWN;
+                var isUp = msg is WM_KEYUP or WM_SYSKEYUP;
+                if (isDown || isUp)
+                {
+                    var (evt, swallow) = _chord.Handle(info.vkCode, isDown);
+                    if (evt == CtrlWinChordTracker.ChordEvent.Down && !_held)
+                    {
+                        _held = true;
+                        HotkeyDown?.Invoke();
+                    }
+                    else if (evt == CtrlWinChordTracker.ChordEvent.Up && _held)
+                    {
+                        _held = false;
+                        HotkeyUp?.Invoke();
+                    }
+                    if (swallow) return (IntPtr)1;
+                }
+                return CallNextHookEx(_hookId, nCode, wParam, lParam);
+            }
+
+            if (!_chordMode && info.vkCode == _vkCode && !injected)
             {
                 var msg = wParam.ToInt64();
                 if (msg is WM_KEYDOWN or WM_SYSKEYDOWN)

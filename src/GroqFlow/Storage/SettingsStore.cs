@@ -8,10 +8,11 @@ namespace GroqFlow.App.Storage;
 // Settings persisted as JSON at %APPDATA%\GroqFlow\settings.json.
 // The API key never lives here — see CredentialStore.
 // The push-to-talk key choices offered in Settings. Ids persist in settings.json.
-public sealed record HotkeyOption(string Id, string Display, uint Vk)
+public sealed record HotkeyOption(string Id, string Display, uint Vk, bool IsChord = false)
 {
     public static readonly HotkeyOption[] All =
     {
+        new("ctrlWin", "Ctrl + Win (hold both)", 0, IsChord: true),
         new("rightAlt", "Right Alt", 0xA5),
         new("rightCtrl", "Right Ctrl", 0xA3),
         new("rightShift", "Right Shift", 0xA1),
@@ -27,7 +28,7 @@ public sealed record HotkeyOption(string Id, string Display, uint Vk)
 
 public sealed class Settings
 {
-    public string Hotkey { get; set; } = "rightAlt";
+    public string Hotkey { get; set; } = "ctrlWin";
     public List<string> Languages { get; set; } = new();
     public bool AutoDetectLanguage { get; set; } = true;
     public string? MicDeviceId { get; set; }
