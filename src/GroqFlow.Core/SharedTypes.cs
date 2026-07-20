@@ -59,3 +59,16 @@ public sealed record AppContext(
 public sealed record DictionaryEntry(string Text, bool Starred = false, string? Misspelling = null);
 
 public sealed record Snippet(string Trigger, string Body);
+
+// One dictation in history. Status is "ok" or "failed"; failed rows may have a
+// recovery WAV on disk keyed by Id for manual retry.
+public sealed record TranscriptRecord(
+    long Id,
+    DateTime Date,
+    string Raw,
+    string Formatted,
+    string? ProcessName,
+    string? AppName,
+    int DurationMs,
+    string Mode,
+    string Status);

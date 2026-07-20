@@ -22,7 +22,9 @@ public partial class App : Application
     private OverlayWindow? _overlay;
     private SettingsStore? _settings;
     private VocabStore? _vocab;
+    private HistoryStore? _history;
     private SettingsWindow? _settingsWindow;
+    private HistoryWindow? _historyWindow;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -39,9 +41,10 @@ public partial class App : Application
         _settings.Load();
         _vocab = new VocabStore();
         _vocab.Load();
+        _history = new HistoryStore();
 
         _overlay = new OverlayWindow();
-        _controller = new DictationController(_settings, _vocab, new AudioRecorder(), _overlay);
+        _controller = new DictationController(_settings, _vocab, _history, new AudioRecorder(), _overlay);
         _controller.StateChanged += OnDictationStateChanged;
 
         _tray = BuildTrayIcon();
@@ -79,6 +82,7 @@ public partial class App : Application
     private NotifyIcon BuildTrayIcon()
     {
         var menu = new ContextMenuStrip();
+        menu.Items.Add("History && stats…", null, (_, _) => ShowHistory());
         menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Quit GroqFlow", null, (_, _) => QuitApp());
@@ -116,6 +120,18 @@ public partial class App : Application
         _settingsWindow.Show();
     }
 
+    private void ShowHistory()
+    {
+        if (_historyWindow is { IsLoaded: true })
+        {
+            _historyWindow.Refresh();
+            _historyWindow.Activate();
+            return;
+        }
+        _historyWindow = new HistoryWindow(_history!, _vocab!, _controller!);
+        _historyWindow.Show();
+    }
+
     private void QuitApp()
     {
         _hook?.Dispose();
@@ -132,6 +148,7 @@ public partial class App : Application
     {
         _hook?.Dispose();
         _tray?.Dispose();
+        _history?.Dispose();
         _singleInstance?.Dispose();
         base.OnExit(e);
     }

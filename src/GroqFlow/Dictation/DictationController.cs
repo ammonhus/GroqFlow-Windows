@@ -3,6 +3,7 @@ using System.Windows.Threading;
 using GroqFlow.App.Audio;
 using GroqFlow.App.Context;
 using GroqFlow.App.Input;
+using GroqFlow.Core.Context;
 using GroqFlow.App.Storage;
 using GroqFlow.App.UI;
 using GroqFlow.Core;
@@ -26,11 +27,15 @@ public sealed class DictationController : IDisposable
 
     private readonly SettingsStore _settings;
     private readonly VocabStore _vocab;
+    private readonly HistoryStore _history;
     private readonly AudioRecorder _recorder;
     private readonly OverlayWindow _overlay;
     private readonly DispatcherTimer _handsFreeCap;
 
     public event Action<DictationState>? StateChanged;
+
+    // Raised after history rows change so an open History window can refresh.
+    public event Action? HistoryChanged;
 
     public DictationState State { get; private set; } = DictationState.Idle;
 
@@ -41,11 +46,12 @@ public sealed class DictationController : IDisposable
     // Bumped on cancel so an in-flight pipeline abandons its remaining work.
     private int _pipelineGeneration;
 
-    public DictationController(SettingsStore settings, VocabStore vocab,
+    public DictationController(SettingsStore settings, VocabStore vocab, HistoryStore history,
                                AudioRecorder recorder, OverlayWindow overlay)
     {
         _settings = settings;
         _vocab = vocab;
+        _history = history;
         _recorder = recorder;
         _overlay = overlay;
         _handsFreeCap = new DispatcherTimer { Interval = TimeSpan.FromSeconds(HandsFreeCapSeconds) };
@@ -135,6 +141,7 @@ public sealed class DictationController : IDisposable
     {
         _handsFreeCap.Stop();
         var mode = _mode;
+        var durationMs = (int)(_recorder.CurrentDuration * 1000);
         var wav = _recorder.Stop();
         SetState(DictationState.Processing);
 
@@ -148,7 +155,7 @@ public sealed class DictationController : IDisposable
 
         _overlay.ShowProcessing();
         var gen = _pipelineGeneration;
-        _ = ProcessAsync(wav, mode, _commandSelection, _capturedContext, gen);
+        _ = ProcessAsync(wav, mode, _commandSelection, _capturedContext, durationMs, gen);
     }
 
     public void CancelActive()
@@ -169,7 +176,7 @@ public sealed class DictationController : IDisposable
     }
 
     private async Task ProcessAsync(byte[] wav, DictationMode mode, string? selection,
-                                    AppContext context, int gen)
+                                    AppContext context, int durationMs, int gen)
     {
         var key = CredentialStore.ReadApiKey();
         if (string.IsNullOrEmpty(key))
@@ -193,14 +200,18 @@ public sealed class DictationController : IDisposable
         }
         catch
         {
-            Fail(gen, "Transcription failed — check your connection");
+            FailKeepingAudio(gen, wav, "", mode, context, durationMs,
+                             "Transcription failed — saved for retry");
             return;
         }
         if (gen != _pipelineGeneration) return;
 
         if (transcript.Length == 0)
         {
-            Fail(gen, "Didn't catch that");
+            // Keep the audio: an empty transcript on real speech is recoverable
+            // via Retry in History, which re-transcribes the saved WAV.
+            FailKeepingAudio(gen, wav, "", mode, context, durationMs,
+                             "Didn't catch that — saved for retry");
             return;
         }
 
@@ -215,7 +226,7 @@ public sealed class DictationController : IDisposable
             if (gen != _pipelineGeneration) return;
             if (result == null)
             {
-                Fail(gen, "Command failed");
+                FailKeepingAudio(gen, wav, transcript, mode, context, durationMs, "Command failed");
                 return;
             }
             formatted = result;
@@ -236,8 +247,72 @@ public sealed class DictationController : IDisposable
         // mode. Already on the UI thread (awaits resume on the dispatcher).
         SetState(DictationState.Inserting);
         TextInserter.Paste(formatted, _settings.Current.TypeInsteadOfPaste);
+        RecordHistory(transcript, formatted, mode, context, durationMs, "ok");
         FinishToIdle();
     }
+
+    // MARK: Retry from History
+
+    // Re-transcribes the saved recovery WAV when present (else re-formats the
+    // stored raw transcript) and updates the row in place.
+    public async Task RetryAsync(long id)
+    {
+        var record = _history.Record(id);
+        if (record == null) return;
+        var key = CredentialStore.ReadApiKey();
+        if (string.IsNullOrEmpty(key))
+        {
+            _overlay.Flash("Add your Groq API key in Settings");
+            return;
+        }
+
+        var api = new GroqApi(key);
+        var service = new FormattingService(api);
+        var category = ContextClassifier.CategoryForProcess(record.ProcessName);
+        var context = new AppContext(record.ProcessName, record.AppName, null, category);
+
+        var raw = record.Raw.Trim();
+        var wavPath = System.IO.Path.Combine(HistoryStore.RecoveryDir, $"{id}.wav");
+        if (System.IO.File.Exists(wavPath))
+        {
+            try
+            {
+                var wav = await System.IO.File.ReadAllBytesAsync(wavPath);
+                var prompt = FormattingPrompt.SttPrompt(_vocab.Entries, context);
+                var newRaw = (await api.TranscribeRetryingAsync(
+                    wav, _settings.ResolvedLanguage(),
+                    prompt: prompt.Length > 0 ? prompt : null)).Trim();
+                if (newRaw.Length > 0) raw = newRaw;
+            }
+            catch
+            {
+                // fall back to the stored raw transcript
+            }
+        }
+
+        if (raw.Length == 0)
+        {
+            _overlay.Flash("Retry failed — still couldn't hear anything");
+            return;
+        }
+
+        string formatted;
+        if (record.Mode == "command")
+        {
+            formatted = await service.CommandAsync(null, raw) ?? raw;
+        }
+        else
+        {
+            formatted = await service.FormatAsync(raw, context, _settings.PresetFor(category),
+                _vocab.Entries, _vocab.Snippets, _settings.Current.SmartFormatting);
+        }
+
+        _history.MarkRetried(id, formatted);
+        try { System.IO.File.Delete(wavPath); } catch { }
+        HistoryChanged?.Invoke();
+    }
+
+    // MARK: Failure handling
 
     private void Fail(int gen, string message)
     {
@@ -245,6 +320,49 @@ public sealed class DictationController : IDisposable
         _overlay.Flash(message);
         FinishToIdle();
     }
+
+    private void FailKeepingAudio(int gen, byte[] wav, string raw, DictationMode mode,
+                                  AppContext context, int durationMs, string message)
+    {
+        if (gen != _pipelineGeneration) return;
+        _overlay.Flash(message);
+        var id = RecordHistory(raw, "", mode, context, durationMs, "failed");
+        if (id.HasValue)
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(HistoryStore.RecoveryDir);
+                System.IO.File.WriteAllBytes(
+                    System.IO.Path.Combine(HistoryStore.RecoveryDir, $"{id.Value}.wav"), wav);
+            }
+            catch { }
+        }
+        FinishToIdle();
+    }
+
+    private long? RecordHistory(string raw, string formatted, DictationMode mode,
+                                AppContext context, int durationMs, string status)
+    {
+        try
+        {
+            var id = _history.Insert(new TranscriptRecord(
+                0, DateTime.Now, raw, formatted,
+                context.ProcessName, context.AppName, durationMs, ModeString(mode), status));
+            HistoryChanged?.Invoke();
+            return id;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string ModeString(DictationMode mode) => mode switch
+    {
+        DictationMode.HandsFree => "handsFree",
+        DictationMode.Command => "command",
+        _ => "pushToTalk",
+    };
 
     private void FinishToIdle()
     {
