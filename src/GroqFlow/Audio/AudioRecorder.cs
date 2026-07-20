@@ -16,7 +16,15 @@ public sealed class AudioRecorder : IDisposable
     private LinearResampler? _resampler;
     private ManualResetEventSlim? _stopped;
     private float _smoothedRms;
+    private float _peakRms;
     private string? _preferredDeviceId;
+
+    // Loudest pre-gain chunk RMS of the last session (survives Stop) — the
+    // silence gate reads this to tell speech from an empty room.
+    public float PeakRms
+    {
+        get { lock (_lock) return _peakRms; }
+    }
 
     public bool IsRecording { get; private set; }
 
@@ -61,6 +69,7 @@ public sealed class AudioRecorder : IDisposable
         {
             _samples.Clear();
             _smoothedRms = 0;
+            _peakRms = 0;
         }
 
         var capture = CreateCapture(); // preferred device when set, else system default
@@ -138,16 +147,19 @@ public sealed class AudioRecorder : IDisposable
         var mono = ToMonoFloat(e.Buffer, e.BytesRecorded, capture.WaveFormat);
         if (mono.Length == 0) return;
 
+        // Peak tracking uses the pre-gain signal so the silence gate threshold
+        // means the same thing with and without the whisper-mode boost.
+        double sumSquares = 0;
+        foreach (var v in mono) sumSquares += v * v;
+        var rawRms = (float)Math.Sqrt(sumSquares / mono.Length);
+
         var gain = InputGain;
         if (gain != 1f)
         {
             for (var i = 0; i < mono.Length; i++)
                 mono[i] = Math.Clamp(mono[i] * gain, -1f, 1f);
         }
-
-        double sumSquares = 0;
-        foreach (var v in mono) sumSquares += v * v;
-        var rms = (float)Math.Sqrt(sumSquares / mono.Length);
+        var rms = Math.Clamp(rawRms * gain, 0f, 1f);
 
         lock (_lock)
         {
@@ -158,6 +170,7 @@ public sealed class AudioRecorder : IDisposable
                     _samples.RemoveRange(AudioMath.MaxSamples, _samples.Count - AudioMath.MaxSamples);
             }
             _smoothedRms = _smoothedRms * 0.8f + Math.Clamp(rms, 0f, 1f) * 0.2f;
+            if (rawRms > _peakRms) _peakRms = rawRms;
         }
     }
 

@@ -7,6 +7,7 @@ using GroqFlow.Core.Context;
 using GroqFlow.App.Storage;
 using GroqFlow.App.UI;
 using GroqFlow.Core;
+using GroqFlow.Core.Audio;
 using GroqFlow.Core.Groq;
 using AppContext = GroqFlow.Core.AppContext;
 
@@ -41,7 +42,7 @@ public sealed class DictationController : IDisposable
 
     private DictationMode _mode = DictationMode.PushToTalk;
     private string? _commandSelection;
-    private AppContext _capturedContext = AppContext.Empty;
+    private Task<AppContext> _contextTask = Task.FromResult(AppContext.Empty);
 
     // Bumped on cancel so an in-flight pipeline abandons its remaining work.
     private int _pipelineGeneration;
@@ -97,7 +98,8 @@ public sealed class DictationController : IDisposable
         }
 
         // Snapshot the destination first, before anything can disturb focus.
-        _capturedContext = ContextService.Snapshot(_settings.Current.ContextAwareness);
+        // The caret read continues in the background; recording starts now.
+        _contextTask = ContextService.SnapshotAsync(_settings.Current.ContextAwareness);
 
         var command = IsShiftDown();
         var refine = !command && IsAltDown();
@@ -205,9 +207,20 @@ public sealed class DictationController : IDisposable
             return;
         }
 
+        // No speech energy at all: don't burn an API call on an empty room —
+        // Whisper would likely hallucinate a "Thank you." for it anyway.
+        var peakRms = _recorder.PeakRms;
+        if (SilenceGate.IsSilence(peakRms))
+        {
+            _overlay.Flash("Didn't hear anything — check your mic");
+            SoundCues.PlayError(_settings.Current.SoundsEnabled);
+            FinishToIdle();
+            return;
+        }
+
         _overlay.ShowProcessing();
         var gen = _pipelineGeneration;
-        _ = ProcessAsync(wav, mode, _commandSelection, _capturedContext, durationMs, gen);
+        _ = ProcessAsync(wav, mode, _commandSelection, _contextTask, peakRms, durationMs, gen);
     }
 
     public void CancelActive()
@@ -228,7 +241,7 @@ public sealed class DictationController : IDisposable
     }
 
     private async Task ProcessAsync(byte[] wav, DictationMode mode, string? selection,
-                                    AppContext context, int durationMs, int gen)
+                                    Task<AppContext> contextTask, float peakRms, int durationMs, int gen)
     {
         var key = CredentialStore.ReadApiKey();
         if (string.IsNullOrEmpty(key))
@@ -236,6 +249,10 @@ public sealed class DictationController : IDisposable
             Fail(gen, "Add your Groq API key in Settings");
             return;
         }
+
+        AppContext context;
+        try { context = await contextTask; }
+        catch { context = AppContext.Empty; }
 
         var api = new GroqApi(key);
 
@@ -264,6 +281,14 @@ public sealed class DictationController : IDisposable
             // via Retry in History, which re-transcribes the saved WAV.
             FailKeepingAudio(gen, wav, "", mode, context, durationMs,
                              "Didn't catch that — saved for retry");
+            return;
+        }
+
+        // Quiet audio that came back as a stock phrase is a Whisper
+        // hallucination, not the user's words — drop it.
+        if (SilenceGate.IsLikelyHallucination(transcript, peakRms))
+        {
+            Fail(gen, "Didn't catch that");
             return;
         }
 

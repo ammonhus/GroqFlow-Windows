@@ -14,15 +14,26 @@ namespace GroqFlow.App.Context;
 // logic). Windows analog of the Mac ContextService, built on UI Automation.
 public static class ContextService
 {
-    public static AppContext Snapshot(bool contextAwareness)
+    // The foreground read is synchronous (cheap, and must happen at press time
+    // before anything can change focus); the UIA caret read runs in the
+    // background so it never delays the recording start — the pipeline awaits
+    // the completed task after the user releases the key.
+    public static Task<AppContext> SnapshotAsync(bool contextAwareness)
     {
         var processName = ForegroundProcessName();
-        var preceding = contextAwareness ? ReadPrecedingText() : null;
-        return new AppContext(
-            processName,
-            processName,
-            ContextClassifier.TruncatePreceding(preceding),
-            ContextClassifier.CategoryForProcess(processName));
+        var category = ContextClassifier.CategoryForProcess(processName);
+        if (!contextAwareness)
+            return Task.FromResult(new AppContext(processName, processName, null, category));
+
+        return Task.Run(() =>
+        {
+            var preceding = ReadPrecedingText();
+            return new AppContext(
+                processName,
+                processName,
+                ContextClassifier.TruncatePreceding(preceding),
+                category);
+        });
     }
 
     private static string? ForegroundProcessName()
