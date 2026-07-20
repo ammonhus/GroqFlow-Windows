@@ -45,6 +45,8 @@ public partial class App : Application
 
         _overlay = new OverlayWindow();
         var recorder = new AudioRecorder();
+        recorder.SetPreferredDevice(_settings.Current.MicDeviceId);
+        _ = Task.Run(recorder.Prewarm); // WASAPI cold init off the startup path
         _overlay.LevelProvider = () => recorder.Level;
         _overlay.ShowIdlePill = _settings.Current.ShowFlowBar;
         _controller = new DictationController(_settings, _vocab, _history, recorder, _overlay);

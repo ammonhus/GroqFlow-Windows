@@ -61,6 +61,8 @@ public sealed class AudioRecorder : IDisposable
         get { lock (_lock) return AudioMath.Duration(_samples.Count, AudioMath.TargetSampleRate); }
     }
 
+    private string _activeDeviceId = "\0uninitialized";
+
     public void Start()
     {
         if (IsRecording) return;
@@ -72,39 +74,87 @@ public sealed class AudioRecorder : IDisposable
             _peakRms = 0;
         }
 
-        var capture = CreateCapture(); // preferred device when set, else system default
-        var format = capture.WaveFormat;
-        if (format.SampleRate <= 0 || format.Channels <= 0)
-        {
-            capture.Dispose();
-            throw new InvalidOperationException("No usable input device.");
-        }
-
-        _resampler = new LinearResampler(format.SampleRate, AudioMath.TargetSampleRate);
+        EnsureCapture();
+        var capture = _capture!;
+        _resampler = new LinearResampler(capture.WaveFormat.SampleRate, AudioMath.TargetSampleRate);
         _stopped = new ManualResetEventSlim(false);
-        capture.DataAvailable += OnDataAvailable;
-        capture.RecordingStopped += (_, _) => _stopped?.Set();
 
+        IsRecording = true;
         try
         {
             capture.StartRecording();
         }
         catch
         {
-            capture.DataAvailable -= OnDataAvailable;
-            capture.Dispose();
-            throw;
+            // A stale audio client (device sleep, service restart) can refuse to
+            // restart; rebuild it once before giving up.
+            try
+            {
+                DisposeCapture();
+                EnsureCapture();
+                _capture!.StartRecording();
+            }
+            catch
+            {
+                IsRecording = false;
+                throw;
+            }
         }
+    }
 
+    // Spins the capture stack up once so the first real dictation starts as
+    // fast as the rest (WASAPI init costs 100-200 ms cold).
+    public void Prewarm()
+    {
+        try
+        {
+            EnsureCapture();
+            _capture!.StartRecording();
+            Thread.Sleep(150);
+            _capture.StopRecording();
+        }
+        catch
+        {
+            // no mic yet — Start will surface the real error when it matters
+        }
+    }
+
+    // The capture client is created once per device and kept warm across
+    // sessions — tearing it down each time added noticeable latency on every
+    // hotkey press (the Mac build kept its engine warm for the same reason).
+    private void EnsureCapture()
+    {
+        var wanted = _preferredDeviceId ?? "";
+        if (_capture != null && _activeDeviceId == wanted) return;
+
+        DisposeCapture();
+        var capture = CreateCapture();
+        if (capture.WaveFormat.SampleRate <= 0 || capture.WaveFormat.Channels <= 0)
+        {
+            capture.Dispose();
+            throw new InvalidOperationException("No usable input device.");
+        }
+        capture.DataAvailable += OnDataAvailable;
+        capture.RecordingStopped += (_, _) => _stopped?.Set();
         _capture = capture;
-        IsRecording = true;
+        _activeDeviceId = wanted;
+    }
+
+    private void DisposeCapture()
+    {
+        var capture = _capture;
+        _capture = null;
+        if (capture == null) return;
+        try { capture.StopRecording(); } catch { }
+        capture.DataAvailable -= OnDataAvailable;
+        capture.Dispose();
     }
 
     // Returns 16 kHz mono 16-bit WAV, or null if under the 0.4 s minimum.
     public byte[]? Stop()
     {
         if (!IsRecording) return null;
-        Teardown();
+        StopSession();
 
         lock (_lock)
         {
@@ -117,29 +167,25 @@ public sealed class AudioRecorder : IDisposable
     public void Cancel()
     {
         if (!IsRecording) return;
-        Teardown();
+        StopSession();
         lock (_lock) _samples.Clear();
     }
 
-    private void Teardown()
+    // Ends the session but keeps the capture client alive for the next one.
+    private void StopSession()
     {
-        var capture = _capture;
-        _capture = null;
         IsRecording = false;
-        if (capture != null)
-        {
-            capture.StopRecording();
-            // Wait for the capture thread to flush its final buffers.
-            _stopped?.Wait(TimeSpan.FromMilliseconds(500));
-            capture.DataAvailable -= OnDataAvailable;
-            capture.Dispose();
-        }
+        try { _capture?.StopRecording(); } catch { }
+        // Wait for the capture thread to flush its final buffers.
+        _stopped?.Wait(TimeSpan.FromMilliseconds(500));
         _stopped?.Dispose();
         _stopped = null;
     }
 
     private void OnDataAvailable(object? sender, WaveInEventArgs e)
     {
+        // Ignore buffers outside an active session (prewarm, stop tail).
+        if (!IsRecording) return;
         var capture = _capture;
         var resampler = _resampler;
         if (capture == null || resampler == null || e.BytesRecorded == 0) return;
@@ -229,7 +275,11 @@ public sealed class AudioRecorder : IDisposable
         return new WasapiCapture();
     }
 
-    public void Dispose() => Teardown();
+    public void Dispose()
+    {
+        StopSession();
+        DisposeCapture();
+    }
 }
 
 file static class AudioSubtypes

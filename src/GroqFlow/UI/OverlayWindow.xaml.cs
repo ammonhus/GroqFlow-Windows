@@ -189,7 +189,7 @@ public partial class OverlayWindow : Window
     private static void AnimateIn(FrameworkElement element, double fromScale)
     {
         element.BeginAnimation(OpacityProperty,
-            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240))
+            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
             });
@@ -198,9 +198,9 @@ public partial class OverlayWindow : Window
         var scale = new ScaleTransform(fromScale, fromScale);
         element.RenderTransformOrigin = new Point(0.5, 0.5);
         element.RenderTransform = scale;
-        var grow = new DoubleAnimation(fromScale, 1, TimeSpan.FromMilliseconds(320))
+        var grow = new DoubleAnimation(fromScale, 1, TimeSpan.FromMilliseconds(240))
         {
-            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.5 },
+            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.4 },
         };
         scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
         scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
