@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
 using GroqFlow.App.Audio;
+using GroqFlow.App.Context;
 using GroqFlow.App.Input;
 using GroqFlow.App.Storage;
 using GroqFlow.App.UI;
@@ -34,6 +35,7 @@ public sealed class DictationController : IDisposable
 
     private DictationMode _mode = DictationMode.PushToTalk;
     private string? _commandSelection;
+    private AppContext _capturedContext = AppContext.Empty;
 
     // Bumped on cancel so an in-flight pipeline abandons its remaining work.
     private int _pipelineGeneration;
@@ -78,6 +80,9 @@ public sealed class DictationController : IDisposable
             _overlay.Flash("Add your Groq API key in Settings");
             return;
         }
+
+        // Snapshot the destination first, before anything can disturb focus.
+        _capturedContext = ContextService.Snapshot(_settings.Current.ContextAwareness);
 
         var command = IsShiftDown();
         _commandSelection = null;
@@ -140,7 +145,7 @@ public sealed class DictationController : IDisposable
 
         _overlay.ShowProcessing();
         var gen = _pipelineGeneration;
-        _ = ProcessAsync(wav, mode, _commandSelection, gen);
+        _ = ProcessAsync(wav, mode, _commandSelection, _capturedContext, gen);
     }
 
     public void CancelActive()
@@ -160,7 +165,8 @@ public sealed class DictationController : IDisposable
         }
     }
 
-    private async Task ProcessAsync(byte[] wav, DictationMode mode, string? selection, int gen)
+    private async Task ProcessAsync(byte[] wav, DictationMode mode, string? selection,
+                                    AppContext context, int gen)
     {
         var key = CredentialStore.ReadApiKey();
         if (string.IsNullOrEmpty(key))
@@ -172,12 +178,15 @@ public sealed class DictationController : IDisposable
         var api = new GroqApi(key);
 
         // 1. Transcribe — auto-retries once bare on an empty transcript or error (the
-        // empty-200 Whisper glitch was the Mac build's top failure mode).
+        // empty-200 Whisper glitch was the Mac build's top failure mode). The prompt
+        // is a vocabulary/context hint (preceding text; dictionary lands in phase 4).
+        var sttPrompt = FormattingPrompt.SttPrompt(Array.Empty<DictionaryEntry>(), context);
         string transcript;
         try
         {
             transcript = await api.TranscribeRetryingAsync(
-                wav, _settings.ResolvedLanguage(), prompt: null);
+                wav, _settings.ResolvedLanguage(),
+                prompt: sttPrompt.Length > 0 ? sttPrompt : null);
         }
         catch
         {
@@ -212,8 +221,8 @@ public sealed class DictationController : IDisposable
         {
             formatted = await service.FormatAsync(
                 transcript,
-                AppContext.Empty,
-                _settings.PresetFor(StyleCategory.Other),
+                context,
+                _settings.PresetFor(context.Category),
                 Array.Empty<DictionaryEntry>(),
                 Array.Empty<Snippet>(),
                 _settings.Current.SmartFormatting);

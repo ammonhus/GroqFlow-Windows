@@ -26,6 +26,9 @@
                    Text="Hold the hotkey and speak; release to insert. Tap it briefly for hands-free (tap again to finish). Hold Shift with it to speak an editing instruction for selected text. GroqFlow reserves the hotkey while it runs."/>
         <CheckBox x:Name="SmartFormattingBox" Content="Smart formatting (LLM cleanup)"
                   Margin="0,0,0,6" Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
+        <CheckBox x:Name="ContextAwarenessBox" Margin="0,0,0,6"
+                  Content="Context awareness (match the destination app's style)"
+                  Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
         <CheckBox x:Name="TypeInsteadBox" Content="Type text instead of pasting"
                   Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
     </StackPanel>

@@ -15,6 +15,7 @@ public partial class SettingsWindow : Window
         _settings = settings;
         InitializeComponent();
         SmartFormattingBox.IsChecked = settings.Current.SmartFormatting;
+        ContextAwarenessBox.IsChecked = settings.Current.ContextAwareness;
         TypeInsteadBox.IsChecked = settings.Current.TypeInsteadOfPaste;
         HotkeyBox.ItemsSource = HotkeyOption.All.Select(o => o.Display);
         HotkeyBox.SelectedIndex = Array.IndexOf(HotkeyOption.All, settings.ResolvedHotkey());
@@ -83,6 +84,7 @@ public partial class SettingsWindow : Window
     {
         if (_loading) return;
         _settings.Current.SmartFormatting = SmartFormattingBox.IsChecked == true;
+        _settings.Current.ContextAwareness = ContextAwarenessBox.IsChecked == true;
         _settings.Current.TypeInsteadOfPaste = TypeInsteadBox.IsChecked == true;
         _settings.Save();
     }
