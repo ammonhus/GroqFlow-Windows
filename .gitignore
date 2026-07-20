@@ -1,0 +1,22 @@
+# .NET build output
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+.vs/
+*.user
+*.suo
+
+# Signing / secret material — never commit
+*.pfx
+*.snk
+*.p12
+*.pem
+secrets.json
+appsettings.*.local.json
+
+# OS
+.DS_Store
+Thumbs.db
