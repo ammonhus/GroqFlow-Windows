@@ -1,0 +1,176 @@
+using GroqFlow.Core.Audio;
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
+
+namespace GroqFlow.App.Audio;
+
+// Captures the default microphone via WASAPI, downmixes to mono, resamples to
+// 16 kHz Int16 in memory, and exposes a smoothed RMS level. Samples accumulate
+// under a lock (DataAvailable arrives on the capture thread).
+public sealed class AudioRecorder : IDisposable
+{
+    private readonly object _lock = new();
+    private readonly List<short> _samples = new();
+
+    private WasapiCapture? _capture;
+    private LinearResampler? _resampler;
+    private ManualResetEventSlim? _stopped;
+    private float _smoothedRms;
+
+    public bool IsRecording { get; private set; }
+
+    // 0..1 perceptual level for a meter/waveform.
+    public float Level
+    {
+        get { lock (_lock) return AudioMath.DisplayLevel(_smoothedRms); }
+    }
+
+    public double CurrentDuration
+    {
+        get { lock (_lock) return AudioMath.Duration(_samples.Count, AudioMath.TargetSampleRate); }
+    }
+
+    public void Start()
+    {
+        if (IsRecording) return;
+
+        lock (_lock)
+        {
+            _samples.Clear();
+            _smoothedRms = 0;
+        }
+
+        var capture = new WasapiCapture(); // default input device, shared mode
+        var format = capture.WaveFormat;
+        if (format.SampleRate <= 0 || format.Channels <= 0)
+        {
+            capture.Dispose();
+            throw new InvalidOperationException("No usable input device.");
+        }
+
+        _resampler = new LinearResampler(format.SampleRate, AudioMath.TargetSampleRate);
+        _stopped = new ManualResetEventSlim(false);
+        capture.DataAvailable += OnDataAvailable;
+        capture.RecordingStopped += (_, _) => _stopped?.Set();
+
+        try
+        {
+            capture.StartRecording();
+        }
+        catch
+        {
+            capture.DataAvailable -= OnDataAvailable;
+            capture.Dispose();
+            throw;
+        }
+
+        _capture = capture;
+        IsRecording = true;
+    }
+
+    // Returns 16 kHz mono 16-bit WAV, or null if under the 0.4 s minimum.
+    public byte[]? Stop()
+    {
+        if (!IsRecording) return null;
+        Teardown();
+
+        lock (_lock)
+        {
+            var duration = AudioMath.Duration(_samples.Count, AudioMath.TargetSampleRate);
+            if (duration < AudioMath.MinDuration) return null;
+            return WavEncoder.FromPcm16(_samples.ToArray(), AudioMath.TargetSampleRate);
+        }
+    }
+
+    public void Cancel()
+    {
+        if (!IsRecording) return;
+        Teardown();
+        lock (_lock) _samples.Clear();
+    }
+
+    private void Teardown()
+    {
+        var capture = _capture;
+        _capture = null;
+        IsRecording = false;
+        if (capture != null)
+        {
+            capture.StopRecording();
+            // Wait for the capture thread to flush its final buffers.
+            _stopped?.Wait(TimeSpan.FromMilliseconds(500));
+            capture.DataAvailable -= OnDataAvailable;
+            capture.Dispose();
+        }
+        _stopped?.Dispose();
+        _stopped = null;
+    }
+
+    private void OnDataAvailable(object? sender, WaveInEventArgs e)
+    {
+        var capture = _capture;
+        var resampler = _resampler;
+        if (capture == null || resampler == null || e.BytesRecorded == 0) return;
+
+        var mono = ToMonoFloat(e.Buffer, e.BytesRecorded, capture.WaveFormat);
+        if (mono.Length == 0) return;
+
+        double sumSquares = 0;
+        foreach (var v in mono) sumSquares += v * v;
+        var rms = (float)Math.Sqrt(sumSquares / mono.Length);
+
+        lock (_lock)
+        {
+            if (_samples.Count < AudioMath.MaxSamples)
+            {
+                resampler.Process(mono, _samples);
+                if (_samples.Count > AudioMath.MaxSamples)
+                    _samples.RemoveRange(AudioMath.MaxSamples, _samples.Count - AudioMath.MaxSamples);
+            }
+            _smoothedRms = _smoothedRms * 0.8f + Math.Clamp(rms, 0f, 1f) * 0.2f;
+        }
+    }
+
+    // Shared-mode WASAPI delivers IEEE float; handle 16-bit PCM too for exotic drivers.
+    private static float[] ToMonoFloat(byte[] buffer, int bytes, WaveFormat format)
+    {
+        var channels = format.Channels;
+        if (format.Encoding == WaveFormatEncoding.IeeeFloat ||
+            (format is WaveFormatExtensible ext && ext.SubFormat == AudioSubtypes.MEDIASUBTYPE_IEEE_FLOAT))
+        {
+            var frameCount = bytes / (4 * channels);
+            var mono = new float[frameCount];
+            for (var f = 0; f < frameCount; f++)
+            {
+                float sum = 0;
+                for (var c = 0; c < channels; c++)
+                    sum += BitConverter.ToSingle(buffer, (f * channels + c) * 4);
+                mono[f] = sum / channels;
+            }
+            return mono;
+        }
+
+        if (format.BitsPerSample == 16)
+        {
+            var frameCount = bytes / (2 * channels);
+            var mono = new float[frameCount];
+            for (var f = 0; f < frameCount; f++)
+            {
+                float sum = 0;
+                for (var c = 0; c < channels; c++)
+                    sum += BitConverter.ToInt16(buffer, (f * channels + c) * 2) / 32768f;
+                mono[f] = sum / channels;
+            }
+            return mono;
+        }
+
+        return Array.Empty<float>();
+    }
+
+    public void Dispose() => Teardown();
+}
+
+file static class AudioSubtypes
+{
+    public static readonly Guid MEDIASUBTYPE_IEEE_FLOAT = new("00000003-0000-0010-8000-00aa00389b71");
+}

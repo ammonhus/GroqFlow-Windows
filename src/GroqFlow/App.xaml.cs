@@ -1,0 +1,123 @@
+using System.Windows;
+using System.Windows.Forms;
+using GroqFlow.App.Audio;
+using GroqFlow.App.Dictation;
+using GroqFlow.App.Input;
+using GroqFlow.App.Storage;
+using GroqFlow.App.Tray;
+using GroqFlow.App.UI;
+using GroqFlow.Core;
+using Application = System.Windows.Application;
+
+namespace GroqFlow.App;
+
+// Tray-resident app: no main window. Owns the tray icon, the global hotkey
+// hook, and the dictation controller; shows Settings on demand and on first run.
+public partial class App : Application
+{
+    private Mutex? _singleInstance;
+    private NotifyIcon? _tray;
+    private KeyboardHook? _hook;
+    private DictationController? _controller;
+    private OverlayWindow? _overlay;
+    private SettingsStore? _settings;
+    private SettingsWindow? _settingsWindow;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        _singleInstance = new Mutex(initiallyOwned: true, "GroqFlow-single-instance", out var isNew);
+        if (!isNew)
+        {
+            Shutdown();
+            return;
+        }
+
+        _settings = new SettingsStore();
+        _settings.Load();
+
+        _overlay = new OverlayWindow();
+        _controller = new DictationController(_settings, new AudioRecorder(), _overlay);
+        _controller.StateChanged += OnDictationStateChanged;
+
+        _tray = BuildTrayIcon();
+
+        _hook = new KeyboardHook();
+        _hook.HotkeyDown += () => _controller.OnHotkeyDown();
+        _hook.HotkeyUp += () => _controller.OnHotkeyUp();
+        try
+        {
+            _hook.Install();
+        }
+        catch
+        {
+            _tray.ShowBalloonTip(5000, "GroqFlow",
+                "Could not install the keyboard hook — the hotkey will not work.", ToolTipIcon.Error);
+        }
+
+        // First run: no key yet means nothing can work — open Settings directly.
+        if (string.IsNullOrEmpty(CredentialStore.ReadApiKey()))
+            ShowSettings();
+    }
+
+    private NotifyIcon BuildTrayIcon()
+    {
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Quit GroqFlow", null, (_, _) => QuitApp());
+
+        var tray = new NotifyIcon
+        {
+            Icon = TrayIcons.Idle,
+            Text = "GroqFlow — hold Right Ctrl to dictate",
+            Visible = true,
+            ContextMenuStrip = menu,
+        };
+        tray.DoubleClick += (_, _) => ShowSettings();
+        return tray;
+    }
+
+    private void OnDictationStateChanged(DictationState state)
+    {
+        if (_tray == null) return;
+        _tray.Icon = state switch
+        {
+            DictationState.Recording => TrayIcons.Recording,
+            DictationState.Processing or DictationState.Inserting => TrayIcons.Processing,
+            _ => TrayIcons.Idle,
+        };
+    }
+
+    private void ShowSettings()
+    {
+        if (_settingsWindow is { IsLoaded: true })
+        {
+            _settingsWindow.Activate();
+            return;
+        }
+        _settingsWindow = new SettingsWindow(_settings!);
+        _settingsWindow.Show();
+    }
+
+    private void QuitApp()
+    {
+        _hook?.Dispose();
+        _controller?.Dispose();
+        if (_tray != null)
+        {
+            _tray.Visible = false;
+            _tray.Dispose();
+        }
+        Shutdown();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _hook?.Dispose();
+        _tray?.Dispose();
+        _singleInstance?.Dispose();
+        base.OnExit(e);
+    }
+}

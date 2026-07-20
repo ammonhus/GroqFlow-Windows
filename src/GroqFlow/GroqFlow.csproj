@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <!-- WinForms supplies NotifyIcon and System.Drawing for the runtime-drawn tray icons. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>GroqFlow.App</RootNamespace>
+    <AssemblyName>GroqFlow</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="Meziantou.Framework.Win32.CredentialManager" Version="2.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GroqFlow.Core\GroqFlow.Core.csproj" />
+  </ItemGroup>
+
+</Project>
