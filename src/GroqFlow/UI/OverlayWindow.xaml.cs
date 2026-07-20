@@ -6,6 +6,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Brushes = System.Windows.Media.Brushes;
+using Point = System.Windows.Point;
 using Color = System.Windows.Media.Color;
 using Rectangle = System.Windows.Shapes.Rectangle;
 
@@ -163,12 +164,46 @@ public partial class OverlayWindow : Window
         }
     }
 
-    private void SetVisible(UIElement element)
+    private FrameworkElement? _visible;
+
+    private void SetVisible(FrameworkElement element)
     {
+        if (ReferenceEquals(element, _visible) && element.Visibility == Visibility.Visible)
+            return;
+        _visible = element;
+
         IdlePill.Visibility = ReferenceEquals(element, IdlePill) ? Visibility.Visible : Visibility.Collapsed;
         RecordingCapsule.Visibility = ReferenceEquals(element, RecordingCapsule) ? Visibility.Visible : Visibility.Collapsed;
         ProcessingCapsule.Visibility = ReferenceEquals(element, ProcessingCapsule) ? Visibility.Visible : Visibility.Collapsed;
         FlashCapsule.Visibility = ReferenceEquals(element, FlashCapsule) ? Visibility.Visible : Visibility.Collapsed;
+
+        // Entrance transitions, matching the Mac bar: recording scales in from
+        // 0.85, flash from 0.9, pill/shimmer just fade. BackEase overshoots a
+        // touch like the Mac spring (response 0.32, damping 0.82).
+        var fromScale = ReferenceEquals(element, RecordingCapsule) ? 0.85
+                      : ReferenceEquals(element, FlashCapsule) ? 0.9
+                      : 1.0;
+        AnimateIn(element, fromScale);
+    }
+
+    private static void AnimateIn(FrameworkElement element, double fromScale)
+    {
+        element.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            });
+
+        if (fromScale >= 1.0) return;
+        var scale = new ScaleTransform(fromScale, fromScale);
+        element.RenderTransformOrigin = new Point(0.5, 0.5);
+        element.RenderTransform = scale;
+        var grow = new DoubleAnimation(fromScale, 1, TimeSpan.FromMilliseconds(320))
+        {
+            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.5 },
+        };
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
     }
 
     private void OnIdlePillClick(object sender, System.Windows.Input.MouseButtonEventArgs e) =>
@@ -176,9 +211,11 @@ public partial class OverlayWindow : Window
 
     // MARK: waveform (port of WaveformView.advance)
 
+    private readonly double[] _displayed = new double[BarCount];
+
     private void StartWaveform()
     {
-        for (var i = 0; i < BarCount; i++) _levels[i] = 0.04;
+        for (var i = 0; i < BarCount; i++) _levels[i] = _displayed[i] = 0.04;
         _waveTimer.Start();
     }
 
@@ -196,9 +233,12 @@ public partial class OverlayWindow : Window
         Array.Copy(_levels, 1, _levels, 0, BarCount - 1);
         _levels[^1] = value;
 
+        // Ease each bar toward its target (~80 ms settle at 30 fps), the WPF
+        // stand-in for the Mac WaveformView's easeOut(0.08) per update.
         for (var i = 0; i < BarCount; i++)
         {
-            var h = Math.Max(2, _levels[i] * WaveHeight);
+            _displayed[i] += (_levels[i] - _displayed[i]) * 0.55;
+            var h = Math.Max(2, _displayed[i] * WaveHeight);
             _bars[i].Height = h;
             System.Windows.Controls.Canvas.SetTop(_bars[i], (WaveHeight - h) / 2);
         }
