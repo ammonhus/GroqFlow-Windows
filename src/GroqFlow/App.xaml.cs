@@ -21,6 +21,7 @@ public partial class App : Application
     private DictationController? _controller;
     private OverlayWindow? _overlay;
     private SettingsStore? _settings;
+    private VocabStore? _vocab;
     private SettingsWindow? _settingsWindow;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -36,9 +37,11 @@ public partial class App : Application
 
         _settings = new SettingsStore();
         _settings.Load();
+        _vocab = new VocabStore();
+        _vocab.Load();
 
         _overlay = new OverlayWindow();
-        _controller = new DictationController(_settings, new AudioRecorder(), _overlay);
+        _controller = new DictationController(_settings, _vocab, new AudioRecorder(), _overlay);
         _controller.StateChanged += OnDictationStateChanged;
 
         _tray = BuildTrayIcon();
@@ -109,7 +112,7 @@ public partial class App : Application
             _settingsWindow.Activate();
             return;
         }
-        _settingsWindow = new SettingsWindow(_settings!);
+        _settingsWindow = new SettingsWindow(_settings!, _vocab!);
         _settingsWindow.Show();
     }
 

@@ -25,6 +25,7 @@ public sealed class DictationController : IDisposable
     private const int HandsFreeCapSeconds = 600;  // spec: 10-minute hard cap
 
     private readonly SettingsStore _settings;
+    private readonly VocabStore _vocab;
     private readonly AudioRecorder _recorder;
     private readonly OverlayWindow _overlay;
     private readonly DispatcherTimer _handsFreeCap;
@@ -40,9 +41,11 @@ public sealed class DictationController : IDisposable
     // Bumped on cancel so an in-flight pipeline abandons its remaining work.
     private int _pipelineGeneration;
 
-    public DictationController(SettingsStore settings, AudioRecorder recorder, OverlayWindow overlay)
+    public DictationController(SettingsStore settings, VocabStore vocab,
+                               AudioRecorder recorder, OverlayWindow overlay)
     {
         _settings = settings;
+        _vocab = vocab;
         _recorder = recorder;
         _overlay = overlay;
         _handsFreeCap = new DispatcherTimer { Interval = TimeSpan.FromSeconds(HandsFreeCapSeconds) };
@@ -179,8 +182,8 @@ public sealed class DictationController : IDisposable
 
         // 1. Transcribe — auto-retries once bare on an empty transcript or error (the
         // empty-200 Whisper glitch was the Mac build's top failure mode). The prompt
-        // is a vocabulary/context hint (preceding text; dictionary lands in phase 4).
-        var sttPrompt = FormattingPrompt.SttPrompt(Array.Empty<DictionaryEntry>(), context);
+        // biases Whisper toward the user's vocabulary and the text before the cursor.
+        var sttPrompt = FormattingPrompt.SttPrompt(_vocab.Entries, context);
         string transcript;
         try
         {
@@ -223,8 +226,8 @@ public sealed class DictationController : IDisposable
                 transcript,
                 context,
                 _settings.PresetFor(context.Category),
-                Array.Empty<DictionaryEntry>(),
-                Array.Empty<Snippet>(),
+                _vocab.Entries,
+                _vocab.Snippets,
                 _settings.Current.SmartFormatting);
             if (gen != _pipelineGeneration) return;
         }
