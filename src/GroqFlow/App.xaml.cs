@@ -23,8 +23,7 @@ public partial class App : Application
     private SettingsStore? _settings;
     private VocabStore? _vocab;
     private HistoryStore? _history;
-    private SettingsWindow? _settingsWindow;
-    private HistoryWindow? _historyWindow;
+    private MainWindow? _mainWindow;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -73,7 +72,9 @@ public partial class App : Application
 
         // First run: no key yet means nothing can work — open Settings directly.
         if (string.IsNullOrEmpty(CredentialStore.ReadApiKey()))
-            ShowSettings();
+            ShowMain("settings");
+        else if (e.Args.Contains("--open"))
+            ShowMain("home");
     }
 
     private void ApplyHotkeyBinding()
@@ -96,8 +97,8 @@ public partial class App : Application
     private NotifyIcon BuildTrayIcon()
     {
         var menu = new ContextMenuStrip();
-        menu.Items.Add("History && stats…", null, (_, _) => ShowHistory());
-        menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
+        menu.Items.Add("Open GroqFlow", null, (_, _) => ShowMain("home"));
+        menu.Items.Add("Settings…", null, (_, _) => ShowMain("settings"));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Quit GroqFlow", null, (_, _) => QuitApp());
 
@@ -108,7 +109,7 @@ public partial class App : Application
             Visible = true,
             ContextMenuStrip = menu,
         };
-        tray.DoubleClick += (_, _) => ShowSettings();
+        tray.DoubleClick += (_, _) => ShowMain("home");
         return tray;
     }
 
@@ -123,31 +124,19 @@ public partial class App : Application
         };
     }
 
-    private void ShowSettings()
+    private void ShowMain(string page)
     {
-        if (_settingsWindow is { IsLoaded: true })
-        {
-            _settingsWindow.Activate();
-            return;
-        }
-        _settingsWindow = new SettingsWindow(_settings!, _vocab!);
-        _settingsWindow.Show();
-    }
-
-    private void ShowHistory()
-    {
-        if (_historyWindow is { IsLoaded: true })
-        {
-            _historyWindow.Refresh();
-            _historyWindow.Activate();
-            return;
-        }
-        _historyWindow = new HistoryWindow(_history!, _vocab!, _controller!);
-        _historyWindow.Show();
+        _mainWindow ??= new MainWindow(_settings!, _vocab!, _history!, _controller!);
+        _mainWindow.ShowPage(page);
+        _mainWindow.RefreshHome();
+        _mainWindow.Show();
+        _mainWindow.WindowState = System.Windows.WindowState.Normal;
+        _mainWindow.Activate();
     }
 
     private void QuitApp()
     {
+        UI.MainWindow.AllowClose = true;
         _hook?.Dispose();
         _controller?.Dispose();
         if (_tray != null)
