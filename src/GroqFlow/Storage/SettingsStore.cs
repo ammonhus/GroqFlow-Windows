@@ -7,9 +7,27 @@ namespace GroqFlow.App.Storage;
 
 // Settings persisted as JSON at %APPDATA%\GroqFlow\settings.json.
 // The API key never lives here — see CredentialStore.
+// The push-to-talk key choices offered in Settings. Ids persist in settings.json.
+public sealed record HotkeyOption(string Id, string Display, uint Vk)
+{
+    public static readonly HotkeyOption[] All =
+    {
+        new("rightAlt", "Right Alt", 0xA5),
+        new("rightCtrl", "Right Ctrl", 0xA3),
+        new("rightShift", "Right Shift", 0xA1),
+        new("capsLock", "Caps Lock", 0x14),
+        new("f8", "F8", 0x77),
+        new("scrollLock", "Scroll Lock", 0x91),
+        new("pause", "Pause", 0x13),
+    };
+
+    public static HotkeyOption Resolve(string id) =>
+        All.FirstOrDefault(o => o.Id == id) ?? All[0];
+}
+
 public sealed class Settings
 {
-    public string Hotkey { get; set; } = "rightCtrl";
+    public string Hotkey { get; set; } = "rightAlt";
     public List<string> Languages { get; set; } = new();
     public bool AutoDetectLanguage { get; set; } = true;
     public string? MicDeviceId { get; set; }
@@ -32,6 +50,9 @@ public sealed class Settings
 
 public sealed class SettingsStore
 {
+    // Raised after every Save so the app can react to changes (e.g. rebind the hotkey).
+    public event Action? Changed;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -63,7 +84,10 @@ public sealed class SettingsStore
     {
         Directory.CreateDirectory(AppDataDir);
         File.WriteAllText(SettingsPath, JsonSerializer.Serialize(Current, JsonOptions));
+        Changed?.Invoke();
     }
+
+    public HotkeyOption ResolvedHotkey() => HotkeyOption.Resolve(Current.Hotkey);
 
     // Only send a language to Whisper when the user locked exactly one and auto-detect is off.
     public string? ResolvedLanguage()

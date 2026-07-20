@@ -43,9 +43,15 @@ public partial class App : Application
 
         _tray = BuildTrayIcon();
 
-        _hook = new KeyboardHook();
+        _hook = new KeyboardHook(_settings.ResolvedHotkey().Vk);
         _hook.HotkeyDown += () => _controller.OnHotkeyDown();
         _hook.HotkeyUp += () => _controller.OnHotkeyUp();
+        _settings.Changed += () =>
+        {
+            _hook.SetKey(_settings.ResolvedHotkey().Vk);
+            if (_tray != null)
+                _tray.Text = $"GroqFlow — hold {_settings.ResolvedHotkey().Display} to dictate";
+        };
         try
         {
             _hook.Install();
@@ -71,7 +77,7 @@ public partial class App : Application
         var tray = new NotifyIcon
         {
             Icon = TrayIcons.Idle,
-            Text = "GroqFlow — hold Right Ctrl to dictate",
+            Text = $"GroqFlow — hold {_settings!.ResolvedHotkey().Display} to dictate",
             Visible = true,
             ContextMenuStrip = menu,
         };

@@ -21,7 +21,7 @@ public sealed class KeyboardHook : IDisposable
     public event Action? HotkeyDown;
     public event Action? HotkeyUp;
 
-    private readonly uint _vkCode;
+    private uint _vkCode;
     private readonly LowLevelKeyboardProc _proc; // kept alive for the unmanaged callback
     private IntPtr _hookId = IntPtr.Zero;
     private bool _held;
@@ -30,6 +30,19 @@ public sealed class KeyboardHook : IDisposable
     {
         _vkCode = vkCode;
         _proc = HookCallback;
+    }
+
+    // Rebinds the push-to-talk key. If the old key is mid-hold, release it first
+    // so the recording session isn't orphaned.
+    public void SetKey(uint vkCode)
+    {
+        if (_vkCode == vkCode) return;
+        if (_held)
+        {
+            _held = false;
+            HotkeyUp?.Invoke();
+        }
+        _vkCode = vkCode;
     }
 
     public void Install()
@@ -66,6 +79,10 @@ public sealed class KeyboardHook : IDisposable
                         HotkeyUp?.Invoke();
                     }
                 }
+                // Swallow the dedicated push-to-talk key so the OS and apps never
+                // see it — holding Alt would otherwise focus menu bars, Caps Lock
+                // would toggle, F-keys would reach the app.
+                return (IntPtr)1;
             }
         }
         return CallNextHookEx(_hookId, nCode, wParam, lParam);

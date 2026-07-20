@@ -16,8 +16,17 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         SmartFormattingBox.IsChecked = settings.Current.SmartFormatting;
         TypeInsteadBox.IsChecked = settings.Current.TypeInsteadOfPaste;
+        HotkeyBox.ItemsSource = HotkeyOption.All.Select(o => o.Display);
+        HotkeyBox.SelectedIndex = Array.IndexOf(HotkeyOption.All, settings.ResolvedHotkey());
         RefreshKeyStatus();
         _loading = false;
+    }
+
+    private void OnHotkeyChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (_loading || HotkeyBox.SelectedIndex < 0) return;
+        _settings.Current.Hotkey = HotkeyOption.All[HotkeyBox.SelectedIndex].Id;
+        _settings.Save();
     }
 
     private void RefreshKeyStatus()
