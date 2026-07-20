@@ -17,7 +17,8 @@
 
         <Border x:Name="RecordingCapsule" Height="26" CornerRadius="13"
                 Background="#D1000000" Padding="14,0" Visibility="Collapsed"
-                BorderBrush="Transparent" BorderThickness="1">
+                BorderBrush="Transparent" BorderThickness="1" Cursor="Hand"
+                MouseLeftButtonDown="OnIdlePillClick">
             <Canvas x:Name="WaveCanvas" Width="92" Height="15" VerticalAlignment="Center"/>
         </Border>
 

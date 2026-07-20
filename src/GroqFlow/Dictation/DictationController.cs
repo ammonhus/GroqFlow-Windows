@@ -66,12 +66,18 @@ public sealed class DictationController : IDisposable
         };
     }
 
+    // A stop request this soon after a hands-free start is the second half of a
+    // double-tap/double-click, not a real stop — ignore it instead of producing
+    // an instant "too short" failure.
+    private const double HandsFreeStopGraceSec = 0.6;
+
     public void OnHotkeyDown()
     {
         // Second tap during a hands-free session stops it.
         if (State == DictationState.Recording && _mode == DictationMode.HandsFree)
         {
-            StopAndProcess();
+            if (_recorder.CurrentDuration >= HandsFreeStopGraceSec)
+                StopAndProcess();
             return;
         }
 
@@ -139,7 +145,8 @@ public sealed class DictationController : IDisposable
     {
         if (State == DictationState.Recording && _mode == DictationMode.HandsFree)
         {
-            StopAndProcess();
+            if (_recorder.CurrentDuration >= HandsFreeStopGraceSec)
+                StopAndProcess();
             return;
         }
         if (State != DictationState.Idle) return;
