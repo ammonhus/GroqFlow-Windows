@@ -13,6 +13,7 @@ public static class TextInserter
     private const uint KEYEVENTF_UNICODE = 0x0004;
     private const ushort VK_CONTROL = 0x11;
     private const ushort VK_RETURN = 0x0D;
+    private const ushort VK_C = 0x43;
     private const ushort VK_V = 0x56;
 
     public static void Paste(string text, bool typeInstead)
@@ -25,6 +26,61 @@ public static class TextInserter
             return;
         }
 
+        var previous = TryGetClipboardText();
+        TrySetClipboardText(text);
+
+        // Let the clipboard settle before the destination app reads it.
+        Thread.Sleep(50);
+        SendKeyChord(VK_CONTROL, VK_V);
+
+        // Give the paste back whatever the user had copied, but only if the
+        // clipboard still holds our text — never clobber a fresh copy.
+        if (previous != null)
+        {
+            _ = System.Windows.Application.Current.Dispatcher.InvokeAsync(async () =>
+            {
+                await Task.Delay(1000);
+                if (TryGetClipboardText() == text)
+                    TrySetClipboardText(previous);
+            });
+        }
+    }
+
+    // Grabs the current selection in the focused app via a synthesized Ctrl+C,
+    // restoring the user's clipboard afterwards. Returns null when nothing is
+    // selected. Must run on the UI thread.
+    public static string? CopySelection()
+    {
+        var previous = TryGetClipboardText();
+        try
+        {
+            Clipboard.Clear();
+        }
+        catch (COMException) { }
+
+        SendKeyChord(VK_CONTROL, VK_C);
+        Thread.Sleep(150); // wait for the target app to service the copy
+
+        var selection = TryGetClipboardText();
+        if (previous != null)
+            TrySetClipboardText(previous);
+        return string.IsNullOrEmpty(selection) ? null : selection;
+    }
+
+    private static string? TryGetClipboardText()
+    {
+        try
+        {
+            return Clipboard.ContainsText() ? Clipboard.GetText() : null;
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+    }
+
+    private static void TrySetClipboardText(string text)
+    {
         try
         {
             Clipboard.SetDataObject(text, copy: true);
@@ -33,22 +89,18 @@ public static class TextInserter
         {
             // Clipboard briefly locked by another app; one retry after a beat.
             Thread.Sleep(100);
-            Clipboard.SetDataObject(text, copy: true);
+            try { Clipboard.SetDataObject(text, copy: true); } catch (COMException) { }
         }
-
-        // Let the clipboard settle before the destination app reads it.
-        Thread.Sleep(50);
-        SendCtrlV();
     }
 
-    private static void SendCtrlV()
+    private static void SendKeyChord(ushort modifier, ushort key)
     {
         var inputs = new[]
         {
-            KeyInput(VK_CONTROL, up: false),
-            KeyInput(VK_V, up: false),
-            KeyInput(VK_V, up: true),
-            KeyInput(VK_CONTROL, up: true),
+            KeyInput(modifier, up: false),
+            KeyInput(key, up: false),
+            KeyInput(key, up: true),
+            KeyInput(modifier, up: true),
         };
         SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
     }

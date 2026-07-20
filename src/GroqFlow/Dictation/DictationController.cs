@@ -1,4 +1,5 @@
-using System.Windows;
+using System.Runtime.InteropServices;
+using System.Windows.Threading;
 using GroqFlow.App.Audio;
 using GroqFlow.App.Input;
 using GroqFlow.App.Storage;
@@ -6,23 +7,33 @@ using GroqFlow.App.UI;
 using GroqFlow.Core;
 using GroqFlow.Core.Groq;
 using AppContext = GroqFlow.Core.AppContext;
-using Application = System.Windows.Application;
 
 namespace GroqFlow.App.Dictation;
 
-// The dictation state machine: hotkey down -> record, hotkey up -> transcribe
-// -> format -> paste. MVP is push-to-talk only. Runs on the WPF UI thread;
-// network work is awaited off-thread. Ported in structure from the macOS
-// DictationController, minus context/history (later phases).
+// The dictation state machine, ported in structure from the macOS
+// DictationController (context/history land in later phases). Runs on the WPF
+// UI thread; network work is awaited off-thread.
+//
+// Gestures on the push-to-talk binding:
+//   hold + release          -> push-to-talk dictation
+//   tap (under 0.4 s)       -> hands-free session; tap again to finish
+//   Shift + hold + release  -> command mode: spoken instruction rewrites the selection
 public sealed class DictationController : IDisposable
 {
+    private const double TapThresholdSec = 0.4;   // also the min usable recording
+    private const int HandsFreeCapSeconds = 600;  // spec: 10-minute hard cap
+
     private readonly SettingsStore _settings;
     private readonly AudioRecorder _recorder;
     private readonly OverlayWindow _overlay;
+    private readonly DispatcherTimer _handsFreeCap;
 
     public event Action<DictationState>? StateChanged;
 
     public DictationState State { get; private set; } = DictationState.Idle;
+
+    private DictationMode _mode = DictationMode.PushToTalk;
+    private string? _commandSelection;
 
     // Bumped on cancel so an in-flight pipeline abandons its remaining work.
     private int _pipelineGeneration;
@@ -32,10 +43,27 @@ public sealed class DictationController : IDisposable
         _settings = settings;
         _recorder = recorder;
         _overlay = overlay;
+        _handsFreeCap = new DispatcherTimer { Interval = TimeSpan.FromSeconds(HandsFreeCapSeconds) };
+        _handsFreeCap.Tick += (_, _) =>
+        {
+            _handsFreeCap.Stop();
+            if (State == DictationState.Recording && _mode == DictationMode.HandsFree)
+            {
+                _overlay.Flash("10 minute limit reached");
+                StopAndProcess();
+            }
+        };
     }
 
     public void OnHotkeyDown()
     {
+        // Second tap during a hands-free session stops it.
+        if (State == DictationState.Recording && _mode == DictationMode.HandsFree)
+        {
+            StopAndProcess();
+            return;
+        }
+
         if (State != DictationState.Idle)
         {
             // A hotkey during processing used to be swallowed silently on the Mac
@@ -51,6 +79,14 @@ public sealed class DictationController : IDisposable
             return;
         }
 
+        var command = IsShiftDown();
+        _commandSelection = null;
+        if (command)
+        {
+            // Grab the selection before recording; the target app is still focused.
+            _commandSelection = TextInserter.CopySelection();
+        }
+
         try
         {
             _recorder.Start();
@@ -61,14 +97,36 @@ public sealed class DictationController : IDisposable
             return;
         }
 
+        _mode = command ? DictationMode.Command : DictationMode.PushToTalk;
         SetState(DictationState.Recording);
-        _overlay.ShowRecording();
+        _overlay.ShowRecording(command
+            ? "Recording instruction… release to apply to selection"
+            : "Recording… release to finish");
     }
 
     public void OnHotkeyUp()
     {
         if (State != DictationState.Recording) return;
 
+        // A tap converts a would-be too-short push-to-talk into a hands-free
+        // session instead of wasting the gesture on an error.
+        if (_mode == DictationMode.PushToTalk && _recorder.CurrentDuration < TapThresholdSec)
+        {
+            _mode = DictationMode.HandsFree;
+            _overlay.ShowRecording("Recording hands-free — tap the hotkey to finish");
+            _handsFreeCap.Start();
+            return;
+        }
+
+        if (_mode == DictationMode.HandsFree) return; // ignore the release of the stopping tap
+
+        StopAndProcess();
+    }
+
+    private void StopAndProcess()
+    {
+        _handsFreeCap.Stop();
+        var mode = _mode;
         var wav = _recorder.Stop();
         SetState(DictationState.Processing);
 
@@ -82,11 +140,12 @@ public sealed class DictationController : IDisposable
 
         _overlay.ShowProcessing();
         var gen = _pipelineGeneration;
-        _ = ProcessAsync(wav, gen);
+        _ = ProcessAsync(wav, mode, _commandSelection, gen);
     }
 
     public void CancelActive()
     {
+        _handsFreeCap.Stop();
         switch (State)
         {
             case DictationState.Recording:
@@ -101,7 +160,7 @@ public sealed class DictationController : IDisposable
         }
     }
 
-    private async Task ProcessAsync(byte[] wav, int gen)
+    private async Task ProcessAsync(byte[] wav, DictationMode mode, string? selection, int gen)
     {
         var key = CredentialStore.ReadApiKey();
         if (string.IsNullOrEmpty(key))
@@ -133,22 +192,38 @@ public sealed class DictationController : IDisposable
             return;
         }
 
-        // 2. Format. Never hard-fails: guardrail rejections and formatter errors
-        // fall back to the raw transcript inside FormattingService.
+        // 2. Format. Command mode rewrites the selection per the instruction and
+        // aborts rather than paste garbage; dictation modes never hard-fail —
+        // guardrail rejections and formatter errors fall back to the raw transcript.
         var service = new FormattingService(api);
-        var formatted = await service.FormatAsync(
-            transcript,
-            AppContext.Empty,
-            _settings.PresetFor(StyleCategory.Other),
-            Array.Empty<DictionaryEntry>(),
-            Array.Empty<Snippet>(),
-            _settings.Current.SmartFormatting);
-        if (gen != _pipelineGeneration) return;
+        string formatted;
+        if (mode == DictationMode.Command)
+        {
+            var result = await service.CommandAsync(selection, transcript);
+            if (gen != _pipelineGeneration) return;
+            if (result == null)
+            {
+                Fail(gen, "Command failed");
+                return;
+            }
+            formatted = result;
+        }
+        else
+        {
+            formatted = await service.FormatAsync(
+                transcript,
+                AppContext.Empty,
+                _settings.PresetFor(StyleCategory.Other),
+                Array.Empty<DictionaryEntry>(),
+                Array.Empty<Snippet>(),
+                _settings.Current.SmartFormatting);
+            if (gen != _pipelineGeneration) return;
+        }
 
-        // 3. Paste at the cursor (UI thread: clipboard is STA-only).
+        // 3. Paste at the cursor — replaces the still-active selection in command
+        // mode. Already on the UI thread (awaits resume on the dispatcher).
         SetState(DictationState.Inserting);
-        Application.Current.Dispatcher.Invoke(() =>
-            TextInserter.Paste(formatted, _settings.Current.TypeInsteadOfPaste));
+        TextInserter.Paste(formatted, _settings.Current.TypeInsteadOfPaste);
         FinishToIdle();
     }
 
@@ -161,6 +236,8 @@ public sealed class DictationController : IDisposable
 
     private void FinishToIdle()
     {
+        _commandSelection = null;
+        _handsFreeCap.Stop();
         SetState(DictationState.Idle);
         // Hide the persistent recording/processing HUD; transient flashes hide themselves.
         if (_overlay.IsVisible &&
@@ -173,6 +250,11 @@ public sealed class DictationController : IDisposable
         State = state;
         StateChanged?.Invoke(state);
     }
+
+    private static bool IsShiftDown() => (GetAsyncKeyState(0x10) & 0x8000) != 0; // VK_SHIFT
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 
     public void Dispose() => _recorder.Dispose();
 }

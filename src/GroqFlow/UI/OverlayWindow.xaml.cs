@@ -32,11 +32,13 @@ public partial class OverlayWindow : Window
         Loaded += (_, _) => PositionBottomCenter();
     }
 
-    public void ShowRecording()
+    public void ShowRecording() => ShowRecording("Recording… release to finish");
+
+    public void ShowRecording(string message)
     {
         _hideTimer.Stop();
         Dot.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x52, 0x52));
-        Message.Text = "Recording… release to finish";
+        Message.Text = message;
         ShowPositioned();
     }
 

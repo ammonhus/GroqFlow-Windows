@@ -22,8 +22,8 @@
             <ComboBox x:Name="HotkeyBox" Width="140" HorizontalAlignment="Left"
                       SelectionChanged="OnHotkeyChanged"/>
         </DockPanel>
-        <TextBlock x:Name="HotkeyHint" Foreground="Gray" FontSize="12" Margin="0,0,0,8"
-                   Text="Hold the key and speak; release to insert the cleaned-up text. GroqFlow reserves this key while it runs."/>
+        <TextBlock x:Name="HotkeyHint" Foreground="Gray" FontSize="12" Margin="0,0,0,8" TextWrapping="Wrap"
+                   Text="Hold the hotkey and speak; release to insert. Tap it briefly for hands-free (tap again to finish). Hold Shift with it to speak an editing instruction for selected text. GroqFlow reserves the hotkey while it runs."/>
         <CheckBox x:Name="SmartFormattingBox" Content="Smart formatting (LLM cleanup)"
                   Margin="0,0,0,6" Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
         <CheckBox x:Name="TypeInsteadBox" Content="Type text instead of pasting"
