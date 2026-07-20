@@ -28,6 +28,7 @@ public partial class SettingsWindow : Window
         TypeInsteadBox.IsChecked = settings.Current.TypeInsteadOfPaste;
         WhisperBoostBox.IsChecked = settings.Current.WhisperBoost;
         SoundsBox.IsChecked = settings.Current.SoundsEnabled;
+        FlowBarBox.IsChecked = settings.Current.ShowFlowBar;
         LaunchAtLoginBox.IsChecked = settings.Current.LaunchAtLogin;
         HotkeyBox.ItemsSource = HotkeyOption.All.Select(o => o.Display);
         HotkeyBox.SelectedIndex = Array.IndexOf(HotkeyOption.All, settings.ResolvedHotkey());
@@ -123,6 +124,7 @@ public partial class SettingsWindow : Window
         _settings.Current.TypeInsteadOfPaste = TypeInsteadBox.IsChecked == true;
         _settings.Current.WhisperBoost = WhisperBoostBox.IsChecked == true;
         _settings.Current.SoundsEnabled = SoundsBox.IsChecked == true;
+        _settings.Current.ShowFlowBar = FlowBarBox.IsChecked == true;
         _settings.Current.LaunchAtLogin = LaunchAtLoginBox.IsChecked == true;
         _settings.Save();
     }

@@ -42,6 +42,8 @@
                           Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
                 <CheckBox x:Name="SoundsBox" Content="Sound cues (start / stop / error)" Margin="0,0,0,6"
                           Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
+                <CheckBox x:Name="FlowBarBox" Content="Show the idle pill at the bottom of the screen" Margin="0,0,0,6"
+                          Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
                 <CheckBox x:Name="LaunchAtLoginBox" Content="Launch GroqFlow when Windows starts"
                           Checked="OnToggleChanged" Unchecked="OnToggleChanged"/>
             </StackPanel>

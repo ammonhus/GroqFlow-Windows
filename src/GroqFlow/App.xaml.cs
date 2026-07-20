@@ -46,7 +46,10 @@ public partial class App : Application
         _overlay = new OverlayWindow();
         var recorder = new AudioRecorder();
         _overlay.LevelProvider = () => recorder.Level;
+        _overlay.ShowIdlePill = _settings.Current.ShowFlowBar;
         _controller = new DictationController(_settings, _vocab, _history, recorder, _overlay);
+        _overlay.IdleTapped += () => _controller.HandleIdlePillTap();
+        _overlay.ShowIdle();
         _controller.StateChanged += OnDictationStateChanged;
 
         _tray = BuildTrayIcon();
@@ -80,6 +83,12 @@ public partial class App : Application
         if (_tray != null)
             _tray.Text = $"GroqFlow — hold {option.Display} to dictate";
         Support.LaunchAtLogin.Apply(_settings.Current.LaunchAtLogin);
+        if (_overlay != null)
+        {
+            _overlay.ShowIdlePill = _settings.Current.ShowFlowBar;
+            if (_controller is { State: DictationState.Idle })
+                _overlay.ShowIdle();
+        }
     }
 
     private NotifyIcon BuildTrayIcon()

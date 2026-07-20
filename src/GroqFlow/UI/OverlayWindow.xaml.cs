@@ -2,52 +2,77 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Shapes;
 using System.Windows.Threading;
+using Brushes = System.Windows.Media.Brushes;
 using Color = System.Windows.Media.Color;
+using Rectangle = System.Windows.Shapes.Rectangle;
 
 namespace GroqFlow.App.UI;
 
-// Minimal on-screen HUD: shows recording/processing state near the bottom of
-// the primary screen and flashes transient error messages. Never takes focus —
-// stealing focus would redirect the paste away from the user's app.
+// The flow bar, ported from the Mac FlowBarView/WaveformView: a floating
+// bottom-center HUD that never takes focus. Idle shows a tiny translucent
+// pill (tap toggles hands-free); recording shows only the live waveform in a
+// dark capsule (purple accent in command/refine); processing shows a shimmer
+// sweep; transient errors flash as text and auto-clear back to the state view.
 public partial class OverlayWindow : Window
 {
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_NOACTIVATE = 0x08000000;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
 
-    private const int BarCount = 14;
+    private const int BarCount = 24;
+    private const double WaveWidth = 92, WaveHeight = 15;
+    private const double BarWidth = 2.0, BarSpacing = 1.9;
+    private const double BottomMargin = 28; // matches the Mac FlowBarController
 
-    private readonly DispatcherTimer _hideTimer;
+    private static readonly Color RecordAccent = Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF); // white 95%
+    private static readonly Color CommandAccent = Color.FromRgb(0xA3, 0x75, 0xFC);       // Mac purple
+
+    private enum Visual { Hidden, Idle, Recording, Processing }
+
+    private readonly DispatcherTimer _flashTimer;
     private readonly DispatcherTimer _waveTimer;
-    private readonly System.Windows.Shapes.Rectangle[] _bars = new System.Windows.Shapes.Rectangle[BarCount];
-    private readonly float[] _levels = new float[BarCount];
+    private readonly Rectangle[] _bars = new Rectangle[BarCount];
+    private readonly double[] _levels = new double[BarCount];
+    private readonly Random _random = new();
+    private Visual _state = Visual.Hidden;
 
     // Supplies the recorder's current 0..1 level while recording.
     public Func<float>? LevelProvider { get; set; }
 
+    // Mirrors the showFlowBar setting: whether the idle pill stays on screen.
+    public bool ShowIdlePill { get; set; } = true;
+
+    // Raised when the idle pill is clicked (hands-free toggle).
+    public event Action? IdleTapped;
+
     public OverlayWindow()
     {
         InitializeComponent();
-        _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
-        _hideTimer.Tick += (_, _) => { _hideTimer.Stop(); Hide(); };
+
+        _flashTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        _flashTimer.Tick += (_, _) => { _flashTimer.Stop(); ApplyState(); };
+
+        _waveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
+        _waveTimer.Tick += (_, _) => TickWaveform();
 
         for (var i = 0; i < BarCount; i++)
         {
-            _bars[i] = new System.Windows.Shapes.Rectangle
+            _bars[i] = new Rectangle
             {
-                Width = 3,
-                Height = 3,
-                RadiusX = 1.5,
-                RadiusY = 1.5,
-                Margin = new Thickness(1, 0, 1, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Fill = new SolidColorBrush(Color.FromRgb(0xE8, 0xE8, 0xE8)),
+                Width = BarWidth,
+                Height = 2,
+                RadiusX = BarWidth / 2,
+                RadiusY = BarWidth / 2,
+                Fill = new SolidColorBrush(RecordAccent),
             };
-            Bars.Children.Add(_bars[i]);
+            System.Windows.Controls.Canvas.SetLeft(_bars[i], i * (BarWidth + BarSpacing));
+            System.Windows.Controls.Canvas.SetTop(_bars[i], (WaveHeight - 2) / 2);
+            WaveCanvas.Children.Add(_bars[i]);
         }
-        _waveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
-        _waveTimer.Tick += (_, _) => TickWaveform();
+
         SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(this).Handle;
@@ -57,67 +82,143 @@ public partial class OverlayWindow : Window
         Loaded += (_, _) => PositionBottomCenter();
     }
 
-    public void ShowRecording() => ShowRecording("Recording… release to finish");
+    // MARK: state entry points
 
-    public void ShowRecording(string message)
+    public void ShowIdle()
     {
-        _hideTimer.Stop();
-        Dot.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x52, 0x52));
-        Message.Text = message;
-        StartWaveform();
-        ShowPositioned();
+        _state = Visual.Idle;
+        if (!_flashTimer.IsEnabled) ApplyState();
+    }
+
+    public void ShowRecording(bool commandAccent)
+    {
+        _state = Visual.Recording;
+        _flashTimer.Stop();
+
+        var accent = commandAccent ? CommandAccent : RecordAccent;
+        var brush = new SolidColorBrush(accent);
+        foreach (var bar in _bars) bar.Fill = brush;
+        RecordingCapsule.BorderBrush = commandAccent
+            ? new SolidColorBrush(CommandAccent)
+            : Brushes.Transparent;
+
+        ApplyState();
     }
 
     public void ShowProcessing()
     {
-        _hideTimer.Stop();
-        StopWaveform();
-        Dot.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0xB3, 0x40));
-        Message.Text = "Transcribing…";
-        ShowPositioned();
+        _state = Visual.Processing;
+        if (!_flashTimer.IsEnabled) ApplyState();
     }
 
+    // Brief transient message (errors/hints); reverts to the state view after 2.5 s.
     public void Flash(string message)
     {
+        FlashText.Text = message;
+        SetVisible(FlashCapsule);
         StopWaveform();
-        Dot.Fill = new SolidColorBrush(Color.FromRgb(0x90, 0x90, 0x90));
-        Message.Text = message;
+        StopShimmer();
+        _flashTimer.Stop();
+        _flashTimer.Start();
         ShowPositioned();
-        _hideTimer.Stop();
-        _hideTimer.Start();
     }
 
     public void HideNow()
     {
-        _hideTimer.Stop();
-        StopWaveform();
-        Hide();
+        _flashTimer.Stop();
+        _state = Visual.Hidden;
+        ApplyState();
     }
 
-    // MARK: waveform
+    // MARK: state rendering
+
+    private void ApplyState()
+    {
+        switch (_state)
+        {
+            case Visual.Idle when ShowIdlePill:
+                SetVisible(IdlePill);
+                StopWaveform();
+                StopShimmer();
+                ShowPositioned();
+                break;
+            case Visual.Idle:
+            case Visual.Hidden:
+                StopWaveform();
+                StopShimmer();
+                Hide();
+                break;
+            case Visual.Recording:
+                SetVisible(RecordingCapsule);
+                StopShimmer();
+                StartWaveform();
+                ShowPositioned();
+                break;
+            case Visual.Processing:
+                SetVisible(ProcessingCapsule);
+                StopWaveform();
+                StartShimmer();
+                ShowPositioned();
+                break;
+        }
+    }
+
+    private void SetVisible(UIElement element)
+    {
+        IdlePill.Visibility = ReferenceEquals(element, IdlePill) ? Visibility.Visible : Visibility.Collapsed;
+        RecordingCapsule.Visibility = ReferenceEquals(element, RecordingCapsule) ? Visibility.Visible : Visibility.Collapsed;
+        ProcessingCapsule.Visibility = ReferenceEquals(element, ProcessingCapsule) ? Visibility.Visible : Visibility.Collapsed;
+        FlashCapsule.Visibility = ReferenceEquals(element, FlashCapsule) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnIdlePillClick(object sender, System.Windows.Input.MouseButtonEventArgs e) =>
+        IdleTapped?.Invoke();
+
+    // MARK: waveform (port of WaveformView.advance)
 
     private void StartWaveform()
     {
-        if (LevelProvider == null) return;
-        Array.Clear(_levels);
-        Bars.Visibility = Visibility.Visible;
+        for (var i = 0; i < BarCount; i++) _levels[i] = 0.04;
         _waveTimer.Start();
     }
 
-    private void StopWaveform()
-    {
-        _waveTimer.Stop();
-        Bars.Visibility = Visibility.Collapsed;
-    }
+    private void StopWaveform() => _waveTimer.Stop();
 
-    // Scrolls the recent level history across the bars, newest on the right.
+    // New samples enter from the right and scroll left; silence reads as a
+    // near-flat jittering line, speech scales with the smoothed level.
     private void TickWaveform()
     {
+        var level = Math.Clamp(LevelProvider?.Invoke() ?? 0, 0f, 1f);
+        var value = level <= 0.03
+            ? _random.NextDouble() * 0.04 + 0.02
+            : Math.Min(1.0, level * (0.65 + _random.NextDouble() * 0.35));
+
         Array.Copy(_levels, 1, _levels, 0, BarCount - 1);
-        _levels[^1] = LevelProvider?.Invoke() ?? 0;
+        _levels[^1] = value;
+
         for (var i = 0; i < BarCount; i++)
-            _bars[i].Height = 3 + _levels[i] * 15;
+        {
+            var h = Math.Max(2, _levels[i] * WaveHeight);
+            _bars[i].Height = h;
+            System.Windows.Controls.Canvas.SetTop(_bars[i], (WaveHeight - h) / 2);
+        }
     }
+
+    // MARK: processing shimmer
+
+    private void StartShimmer()
+    {
+        var sweep = new DoubleAnimation(-30, 96, TimeSpan.FromSeconds(1.0))
+        {
+            RepeatBehavior = RepeatBehavior.Forever,
+        };
+        ShimmerShift.BeginAnimation(TranslateTransform.XProperty, sweep);
+    }
+
+    private void StopShimmer() =>
+        ShimmerShift.BeginAnimation(TranslateTransform.XProperty, null);
+
+    // MARK: placement
 
     private void ShowPositioned()
     {
@@ -130,7 +231,7 @@ public partial class OverlayWindow : Window
         var area = SystemParameters.WorkArea;
         UpdateLayout();
         Left = area.Left + (area.Width - ActualWidth) / 2;
-        Top = area.Bottom - ActualHeight - 24;
+        Top = area.Bottom - ActualHeight - BottomMargin;
     }
 
     [DllImport("user32.dll")]

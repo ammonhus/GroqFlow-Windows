@@ -4,14 +4,47 @@
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False"
         ResizeMode="NoResize" SizeToContent="WidthAndHeight" Focusable="False">
-    <Border CornerRadius="10" Background="#E6202020" Padding="14,8">
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Ellipse x:Name="Dot" Width="10" Height="10" Fill="#FF5252"
-                     VerticalAlignment="Center" Margin="0,0,8,0"/>
-            <StackPanel x:Name="Bars" Orientation="Horizontal" VerticalAlignment="Center"
-                        Height="18" Margin="0,0,8,0" Visibility="Collapsed"/>
-            <TextBlock x:Name="Message" Foreground="White" FontSize="13"
-                       FontFamily="Segoe UI" VerticalAlignment="Center" Text="Recording…"/>
-        </StackPanel>
-    </Border>
+    <!-- Faithful port of the Mac FlowBar: idle pill / waveform capsule /
+         processing shimmer / flash text. Only one child is visible at a time. -->
+    <Grid Margin="12">
+        <Grid.Effect>
+            <DropShadowEffect BlurRadius="8" ShadowDepth="2" Opacity="0.35"/>
+        </Grid.Effect>
+
+        <Border x:Name="IdlePill" Width="20" Height="6" CornerRadius="3"
+                Background="#48FFFFFF" Cursor="Hand" Visibility="Collapsed"
+                MouseLeftButtonDown="OnIdlePillClick"/>
+
+        <Border x:Name="RecordingCapsule" Height="26" CornerRadius="13"
+                Background="#D1000000" Padding="14,0" Visibility="Collapsed"
+                BorderBrush="Transparent" BorderThickness="1">
+            <Canvas x:Name="WaveCanvas" Width="92" Height="15" VerticalAlignment="Center"/>
+        </Border>
+
+        <Border x:Name="ProcessingCapsule" Width="66" Height="24" CornerRadius="12"
+                Background="#D1000000" Visibility="Collapsed">
+            <Border.Clip>
+                <RectangleGeometry Rect="0,0,66,24" RadiusX="12" RadiusY="12"/>
+            </Border.Clip>
+            <Rectangle x:Name="Shimmer" Width="30" Height="24" HorizontalAlignment="Left">
+                <Rectangle.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                        <GradientStop Color="#00FFFFFF" Offset="0"/>
+                        <GradientStop Color="#73FFFFFF" Offset="0.5"/>
+                        <GradientStop Color="#00FFFFFF" Offset="1"/>
+                    </LinearGradientBrush>
+                </Rectangle.Fill>
+                <Rectangle.RenderTransform>
+                    <TranslateTransform x:Name="ShimmerShift" X="-30"/>
+                </Rectangle.RenderTransform>
+            </Rectangle>
+        </Border>
+
+        <Border x:Name="FlashCapsule" Height="30" CornerRadius="15"
+                Background="#D1000000" Padding="18,0" Visibility="Collapsed">
+            <TextBlock x:Name="FlashText" Foreground="White" FontSize="12"
+                       FontWeight="Medium" FontFamily="Segoe UI"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        </Border>
+    </Grid>
 </Window>

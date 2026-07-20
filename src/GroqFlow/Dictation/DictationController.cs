@@ -131,12 +131,24 @@ public sealed class DictationController : IDisposable
               : DictationMode.PushToTalk;
         SetState(DictationState.Recording);
         SoundCues.PlayStart(_settings.Current.SoundsEnabled);
-        _overlay.ShowRecording(_mode switch
+        _overlay.ShowRecording(commandAccent: _mode is DictationMode.Command or DictationMode.Refine);
+    }
+
+    // Idle-pill tap: toggle a hands-free session (port of the Mac bar's onIdle).
+    public void HandleIdlePillTap()
+    {
+        if (State == DictationState.Recording && _mode == DictationMode.HandsFree)
         {
-            DictationMode.Command => "Recording instruction… release to apply to selection",
-            DictationMode.Refine => "Recording refinement… release to rework last dictation",
-            _ => "Recording… release to finish",
-        });
+            StopAndProcess();
+            return;
+        }
+        if (State != DictationState.Idle) return;
+        OnHotkeyDown();
+        if (State == DictationState.Recording)
+        {
+            _mode = DictationMode.HandsFree;
+            _handsFreeCap.Start();
+        }
     }
 
     private string? LastFormatted()
@@ -161,7 +173,6 @@ public sealed class DictationController : IDisposable
         if (_mode == DictationMode.PushToTalk && _recorder.CurrentDuration < TapThresholdSec)
         {
             _mode = DictationMode.HandsFree;
-            _overlay.ShowRecording("Recording hands-free — tap the hotkey to finish");
             _handsFreeCap.Start();
             return;
         }
@@ -407,10 +418,8 @@ public sealed class DictationController : IDisposable
         _commandSelection = null;
         _handsFreeCap.Stop();
         SetState(DictationState.Idle);
-        // Hide the persistent recording/processing HUD; transient flashes hide themselves.
-        if (_overlay.IsVisible &&
-            (_overlay.Message.Text.StartsWith("Recording") || _overlay.Message.Text.StartsWith("Transcribing")))
-            _overlay.HideNow();
+        // Back to the idle pill (or hidden, per showFlowBar); flashes ride on top.
+        _overlay.ShowIdle();
     }
 
     private void SetState(DictationState state)
